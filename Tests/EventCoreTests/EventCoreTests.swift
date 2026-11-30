@@ -483,7 +483,7 @@ final class EventCoreTests: XCTestCase {
     func testResponseAndUncertaintiesSurviveWithoutGuessing() throws {
         var d = draft(); d.startDate = ""; d.uncertainties = ["Year is missing"]
         let content = String(data: try JSONEncoder().encode(d), encoding: .utf8)!
-        XCTAssertEqual(try OpenRouterClient.decode(response(content), status: 200), d)
+        XCTAssertEqual(try OpenRouterClient.decode(response(content), status: 200), [d])
         XCTAssertThrowsError(try OpenRouterClient.decode(response(content, finish: "length"), status: 200))
         XCTAssertThrowsError(try OpenRouterClient.decode(response("not json"), status: 200))
         XCTAssertThrowsError(try OpenRouterClient.decode(response("{}"), status: 200))
@@ -536,8 +536,8 @@ final class EventCoreTests: XCTestCase {
         let content = String(data: try JSONEncoder().encode(draft()), encoding: .utf8)!
         let ollama = try JSONSerialization.data(withJSONObject: ["message": ["content": content], "done": true, "done_reason": "stop"])
         let studio = try response(content)
-        XCTAssertEqual(try LocalModelClient.decode(ollama, status: 200, provider: .ollama), draft())
-        XCTAssertEqual(try LocalModelClient.decode(studio, status: 200, provider: .lmStudio), draft())
+        XCTAssertEqual(try LocalModelClient.decode(ollama, status: 200, provider: .ollama), [draft()])
+        XCTAssertEqual(try LocalModelClient.decode(studio, status: 200, provider: .lmStudio), [draft()])
         XCTAssertThrowsError(try LocalModelClient.decode(ollama, status: 302, provider: .ollama))
         let missing = Data(#"{"error":"\"gemma3:4b\" does not support chat"}"#.utf8)
         XCTAssertThrowsError(try LocalModelClient.decode(missing, status: 400, provider: .ollama)) { error in
@@ -558,7 +558,8 @@ final class EventCoreTests: XCTestCase {
             throw XCTSkip("Set OLLAMA_SMOKE_MODEL to test a running local Ollama server.")
         }
         let text = "Title: Team meeting. Date: 2026-10-15. Time: 14:00 to 15:00. Time zone: Europe/Berlin."
-        let result = try await LocalModelClient().extract(text: text, model: LocalModel(id: model, provider: .ollama))
+        let results = try await LocalModelClient().extract(text: text, model: LocalModel(id: model, provider: .ollama))
+        let result = try XCTUnwrap(results.first)
         XCTAssertEqual(result.startDate, "2026-10-15")
         XCTAssertEqual(result.endDate, "2026-10-15")
         XCTAssertNoThrow(try result.validated())
@@ -570,7 +571,7 @@ final class EventCoreTests: XCTestCase {
          "startTime": "2026-12-15T17:00:00", "endTime": "19:30:00", "timeZone": "Europe/Berlin",
          "allDay": false, "location": "", "notes": "", "url": "", "uncertainties": []}
         """
-        let draft = try EventExtraction.decodeContent(content)
+        let draft = try XCTUnwrap(try EventExtraction.decodeContent(content).first)
         XCTAssertEqual(draft.startDate, "2026-12-15")
         XCTAssertEqual(draft.startTime, "17:00")
         XCTAssertEqual(draft.endDate, "2026-12-15")
@@ -723,5 +724,77 @@ final class EventCoreTests: XCTestCase {
         let twoStays = "Anreise 1. November 2026, Abreise 2. November 2026. Anreise 5. November 2026, Abreise 6. November 2026."
         XCTAssertEqual(EventExtraction.resolveDates(in: extracted, source: twoStays, now: now, zone: berlin).endDate, "2026-11-01")
         XCTAssertEqual(EventExtraction.resolveDates(in: extracted, source: "Treffen am 1. November 2026", now: now, zone: berlin).endDate, "2026-11-01")
+    }
+
+    func testSeveralEventsDecodeAndSingleObjectStillWorks() throws {
+        let one = #"{"title": "A", "startDate": "2026-12-01", "endDate": "2026-12-01", "startTime": "18:00", "endTime": "19:00", "timeZone": "Europe/Berlin", "allDay": false, "location": "", "notes": "", "url": "", "uncertainties": []}"#
+        let two = one.replacingOccurrences(of: #""A""#, with: #""B""#)
+
+        let drafts = try EventExtraction.decodeContent(#"{"events": ["# + one + "," + two + "]}")
+        XCTAssertEqual(drafts.map(\.title), ["A", "B"])
+        XCTAssertEqual(try EventExtraction.decodeContent(one).map(\.title), ["A"])
+        XCTAssertThrowsError(try EventExtraction.decodeContent(#"{"events": []}"#))
+
+        let many = "{\"events\": [" + Array(repeating: one, count: EventExtraction.maximumEvents + 1).joined(separator: ",") + "]}"
+        XCTAssertThrowsError(try EventExtraction.decodeContent(many))
+
+        let schema = EventExtraction.schema
+        XCTAssertEqual(schema["required"] as? [String], ["events"])
+    }
+
+    func testSeveralEventsSkipWholeSourceChecks() throws {
+        let berlin = try XCTUnwrap(TimeZone(identifier: "Europe/Berlin"))
+        let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-10-30T12:00:00Z"))
+        let source = """
+        Anreise 1. November 2026, Abreise 3. November 2026.
+        Abendessen am 1. November um 19:00 Uhr, Wanderung am 2. November ganztägig.
+        Programm: https://example.org/programm
+        """
+        var dinner = EventDraft()
+        dinner.title = "Abendessen"
+        dinner.startDate = "2026-11-01"
+        dinner.startTime = "19:00"
+        var hike = EventDraft()
+        hike.title = "Wanderung"
+        hike.startDate = "2026-11-02"
+        hike.endDate = "2026-11-02"
+        hike.allDay = true
+
+        let result = EventExtraction.resolve([dinner, hike], source: source, now: now, zone: berlin)
+
+        // The stay rule would turn every event into the hotel nights; here it must not run.
+        XCTAssertFalse(result[0].allDay)
+        XCTAssertEqual(result[0].startTime, "19:00")
+        XCTAssertEqual(result[0].endTime, "20:00")
+        XCTAssertEqual(result[1].endDate, "2026-11-02")
+
+        // The one link in the source still fills events without their own.
+        XCTAssertEqual(result.map(\.url), ["https://example.org/programm", "https://example.org/programm"])
+    }
+
+    @MainActor func testSwitchingEventsKeepsEditsAndCountsIncluded() throws {
+        let model = AppModel()
+        model.germanDates = true
+        var first = draft()
+        first.title = "Erster"
+        var second = draft()
+        second.title = "Zweiter"
+        second.startDate = "2026-09-14"
+        second.endDate = "2026-09-14"
+        model.load([first, second])
+
+        XCTAssertEqual(model.includedCount, 2)
+        model.draft.title = "Erster, bearbeitet"
+        model.startTime = "16:00"
+        model.select(1)
+        XCTAssertEqual(model.draft.title, "Zweiter")
+        XCTAssertEqual(model.startDate, "14.09.2026")
+
+        model.select(0)
+        XCTAssertEqual(model.draft.title, "Erster, bearbeitet")
+        XCTAssertEqual(model.startTime, "16:00")
+
+        model.items[1].included = false
+        XCTAssertEqual(model.includedCount, 1)
     }
 }

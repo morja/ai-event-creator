@@ -131,13 +131,13 @@ public struct LocalModelClient: Sendable {
         case .ollama:
             url = model.provider.url("api/chat")
             body = ["model": model.id, "messages": messages, "stream": false,
-                    "format": EventExtraction.schema, "options": ["temperature": 0, "num_predict": 2500]]
+                    "format": EventExtraction.schema, "options": ["temperature": 0, "num_predict": 6000]]
         case .lmStudio:
             url = model.provider.url("v1/chat/completions")
             body = ["model": model.id, "messages": messages, "stream": false,
-                    "temperature": 0, "max_tokens": 2500,
+                    "temperature": 0, "max_tokens": 6000,
                     "response_format": ["type": "json_schema", "json_schema": [
-                        "name": "calendar_event", "strict": true, "schema": EventExtraction.schema]]]
+                        "name": "calendar_events", "strict": true, "schema": EventExtraction.schema]]]
         }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -148,7 +148,7 @@ public struct LocalModelClient: Sendable {
     }
 
     public func extract(text: String, model: LocalModel, now: Date = Date(),
-                        zone: TimeZone = .current) async throws -> EventDraft {
+                        zone: TimeZone = .current) async throws -> [EventDraft] {
         let request = try Self.request(text: text, model: model, now: now, zone: zone)
         let session = session()
         defer { session.invalidateAndCancel() }
@@ -162,7 +162,7 @@ public struct LocalModelClient: Sendable {
         }
     }
 
-    public static func decode(_ data: Data, status: Int, provider: ExtractionProvider) throws -> EventDraft {
+    public static func decode(_ data: Data, status: Int, provider: ExtractionProvider) throws -> [EventDraft] {
         guard provider.isLocal else { throw DraftError("Choose a local provider first.") }
         if provider == .ollama, status == 400,
            let message = (try? JSONDecoder().decode(ServerError.self, from: data))?.error,

@@ -4,9 +4,25 @@ import SwiftUI
 import EventKit
 import EventCore
 
+/// One extracted event with the text the preview shows for its dates and times.
+struct EventItem: Identifiable {
+    let id = UUID()
+    var draft: EventDraft
+    var startDate: String
+    var endDate: String
+    var startTime: String
+    var endTime: String
+    var included = true
+}
+
 @MainActor
 final class AppModel: ObservableObject {
     @Published var source = ""
+
+    // All events of the current extraction. The fields below edit the selected one; `commitEditor()`
+    // writes them back before anything reads the list.
+    @Published var items: [EventItem] = []
+    @Published var selected = 0
     @Published var draft = EventDraft()
     @Published var startDate = ""
     @Published var endDate = ""
@@ -50,6 +66,13 @@ final class AppModel: ObservableObject {
         endDate = convert(endDate, date: true)
         startTime = convert(startTime, date: false)
         endTime = convert(endTime, date: false)
+        for index in items.indices where index != selected {
+            items[index].startDate = convert(items[index].startDate, date: true)
+            items[index].endDate = convert(items[index].endDate, date: true)
+            items[index].startTime = convert(items[index].startTime, date: false)
+            items[index].endTime = convert(items[index].endTime, date: false)
+        }
+        commitEditor()
         UserDefaults.standard.set(new, forKey: "germanDates")
     }
 
@@ -87,10 +110,50 @@ final class AppModel: ObservableObject {
     func receive(_ text: String) {
         cancel()
         source = text
+        items = []
+        selected = 0
         draft = EventDraft()
         syncFields()
         status = ""
     }
+
+    /// Show a new extraction. Every event starts included, the first one opened.
+    func load(_ drafts: [EventDraft]) {
+        items = drafts.map { draft in
+            EventItem(draft: draft,
+                      startDate: presentation.display(draft.startDate, date: true),
+                      endDate: presentation.display(draft.endDate, date: true),
+                      startTime: presentation.display(draft.startTime, date: false),
+                      endTime: presentation.display(draft.endTime, date: false))
+        }
+        selected = 0
+        draft = items.first?.draft ?? EventDraft()
+        syncFields()
+    }
+
+    /// Open another event for editing and keep the edits of the one that was open.
+    func select(_ index: Int) {
+        guard items.indices.contains(index), index != selected else { return }
+        commitEditor()
+        selected = index
+        let item = items[index]
+        draft = item.draft
+        (startDate, endDate, startTime, endTime) = (item.startDate, item.endDate, item.startTime, item.endTime)
+    }
+
+    func commitEditor() {
+        guard items.indices.contains(selected) else { return }
+        items[selected].draft = draft
+        items[selected].startDate = startDate
+        items[selected].endDate = endDate
+        items[selected].startTime = startTime
+        items[selected].endTime = endTime
+    }
+
+    var includedCount: Int { items.filter(\.included).count }
+
+    /// A preview is shown when the model found at least one event with a title.
+    var hasPreview: Bool { items.contains { !$0.draft.title.isEmpty } || !draft.title.isEmpty }
 
     func receive(_ text: String, automatic: Bool) {
         receive(text)
@@ -144,7 +207,7 @@ final class AppModel: ObservableObject {
         let token = generation
         extraction = Task {
             do {
-                let result: EventDraft
+                let result: [EventDraft]
                 if selectedProvider.isLocal {
                     guard localModels.contains(selectedLocalModel) else { throw DraftError("Refresh and choose an available local model first.") }
                     result = try await LocalModelClient().extract(text: input, model: selectedLocalModel,
@@ -156,8 +219,7 @@ final class AppModel: ObservableObject {
                                                                   allowPaid: paidEnabled, now: requestedAt, zone: displayZone)
                 }
                 guard generation == token, !Task.isCancelled else { return }
-                draft = EventExtraction.resolveDates(in: result, source: input, now: requestedAt, zone: displayZone)
-                syncFields()
+                load(EventExtraction.resolve(result, source: input, now: requestedAt, zone: displayZone))
                 showsComposer = false
                 status = ""
                 busy = false
@@ -177,13 +239,19 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// The opened event as it would be saved.
     func currentEvent() throws -> ValidatedEvent {
-        var value = draft
-        value.startDate = try presentation.wire(startDate, date: true)
-        value.endDate = try presentation.wire(endDate, date: true)
+        try validated(EventItem(draft: draft, startDate: startDate, endDate: endDate,
+                                startTime: startTime, endTime: endTime))
+    }
+
+    private func validated(_ item: EventItem) throws -> ValidatedEvent {
+        var value = item.draft
+        value.startDate = try presentation.wire(item.startDate, date: true)
+        value.endDate = try presentation.wire(item.endDate, date: true)
         if !value.allDay {
-            value.startTime = try presentation.wire(startTime, date: false)
-            value.endTime = try presentation.wire(endTime, date: false)
+            value.startTime = try presentation.wire(item.startTime, date: false)
+            value.endTime = try presentation.wire(item.endTime, date: false)
         }
         return try value.validated()
     }
@@ -225,28 +293,51 @@ final class AppModel: ObservableObject {
     }
 
     func save() {
+        commitEditor()
         do {
             guard !saved, !busy else { throw DraftError("The event is not ready to save.") }
-            let value = try currentEvent()
+            let chosen = items.filter(\.included)
+            guard !chosen.isEmpty else { throw DraftError("Choose at least one event.") }
+
+            // Check every chosen event before writing any, so that nothing is saved halfway.
+            var values: [ValidatedEvent] = []
+            for item in chosen {
+                do { values.append(try validated(item)) }
+                catch where chosen.count > 1 {
+                    if let index = items.firstIndex(where: { $0.id == item.id }) { select(index) }
+                    let name = item.draft.title.isEmpty ? "Ohne Titel" : item.draft.title
+                    throw DraftError("„\(name)“: \(error.localizedDescription)")
+                }
+            }
+
             guard EKEventStore.authorizationStatus(for: .event) == .fullAccess else {
                 throw DraftError("Connect Calendar first. If permission changed, reconnect it.")
             }
             guard let calendar = store.calendar(withIdentifier: calendarID), calendar.allowsContentModifications else {
                 throw DraftError("Choose a writable calendar. Refresh calendars if it was removed.")
             }
-            let event = EKEvent(eventStore: store)
-            event.calendar = calendar
-            event.title = value.draft.title
-            event.startDate = value.start
-            event.endDate = value.end
-            event.isAllDay = value.draft.allDay
-            event.timeZone = value.zone
-            event.location = value.draft.location
-            event.notes = value.draft.notes
-            event.url = value.url
-            try store.save(event, span: .thisEvent, commit: true)
+
+            for value in values {
+                let event = EKEvent(eventStore: store)
+                event.calendar = calendar
+                event.title = value.draft.title
+                event.startDate = value.start
+                event.endDate = value.end
+                event.isAllDay = value.draft.allDay
+                event.timeZone = value.zone
+                event.location = value.draft.location
+                event.notes = value.draft.notes
+                event.url = value.url
+                try store.save(event, span: .thisEvent, commit: false)
+            }
+            try store.commit()
             saved = true
-            status = "Termin in „\(calendar.title)“ gespeichert."
-        } catch { status = error.localizedDescription }
+            status = values.count == 1
+                ? "Termin in „\(calendar.title)“ gespeichert."
+                : "\(values.count) Termine in „\(calendar.title)“ gespeichert."
+        } catch {
+            store.reset()
+            status = error.localizedDescription
+        }
     }
 }

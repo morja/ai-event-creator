@@ -26,10 +26,10 @@ public struct OpenRouterClient: Sendable {
             "model": model,
             "messages": EventExtraction.messages(text: text, now: now, zone: zone),
             "temperature": 0,
-            "max_tokens": 2500,
+            "max_tokens": 6000,
             "provider": ["require_parameters": true, "allow_fallbacks": false],
             "response_format": ["type": "json_schema", "json_schema": [
-                "name": "calendar_event", "strict": true,
+                "name": "calendar_events", "strict": true,
                 "schema": EventExtraction.schema
             ]]
         ]
@@ -43,7 +43,7 @@ public struct OpenRouterClient: Sendable {
     }
 
     public func extract(text: String, key: String, model: String, allowPaid: Bool = false,
-                        now: Date = Date(), zone: TimeZone = .current) async throws -> EventDraft {
+                        now: Date = Date(), zone: TimeZone = .current) async throws -> [EventDraft] {
         let request = try Self.request(text: text, key: key, model: model, now: now, zone: zone, allowPaid: allowPaid)
         // Ephemeral storage avoids keeping selected text in disk caches. There are no automatic retries.
         let session = URLSession(configuration: .ephemeral)
@@ -58,7 +58,7 @@ public struct OpenRouterClient: Sendable {
         }
     }
 
-    public static func decode(_ data: Data, status: Int) throws -> EventDraft {
+    public static func decode(_ data: Data, status: Int) throws -> [EventDraft] {
         switch status {
         case 200...299: break
         case 401, 403: throw DraftError("OpenRouter hat den Zugriff abgelehnt. Prüfe API-Schlüssel und Anbieterfreigaben.")

@@ -231,7 +231,7 @@ struct ContentView: View {
                 composer
             } else if model.busy {
                 progress
-            } else if model.draft.title.isEmpty {
+            } else if !model.hasPreview {
                 failure
             } else {
                 preview
@@ -243,7 +243,7 @@ struct ContentView: View {
     }
 
     private var isPreview: Bool {
-        !model.saved && !model.showsComposer && !model.busy && !model.draft.title.isEmpty
+        !model.saved && !model.showsComposer && !model.busy && model.hasPreview
     }
 
     private var composer: some View {
@@ -315,6 +315,119 @@ struct ContentView: View {
 
     private var preview: some View {
         VStack(alignment: .leading, spacing: Layout.groupSpacing) {
+            if model.items.count > 1 {
+                eventList
+            } else {
+                editor
+            }
+
+            GroupBox {
+                HStack(spacing: Layout.rowSpacing) {
+                    label("Kalender")
+                    Picker("Kalender", selection: calendarSelection) {
+                        Text("Standardkalender").tag("")
+                        ForEach(model.calendars, id: \.calendarIdentifier) { calendar in
+                            Text("\(calendar.title) · \(calendar.source.title)").tag(calendar.calendarIdentifier)
+                        }
+                    }
+                    .labelsHidden()
+                    Button { Task { await model.loadCalendars() } } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Kalender neu laden")
+                    .accessibilityLabel("Kalender neu laden")
+                    Spacer(minLength: 0)
+                }
+                .padding(Layout.groupInset)
+            }
+
+            DisclosureGroup("Originaltext") {
+                ScrollView {
+                    Text(model.source)
+                        .textSelection(.enabled)
+                        .font(.callout)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: 140)
+            }
+
+            if !model.status.isEmpty { Text(model.status).font(.callout).textSelection(.enabled) }
+
+            HStack(spacing: Layout.rowSpacing) {
+                if model.saving { ProgressView().controlSize(.small) }
+                Spacer()
+                Button("Verwerfen") { NSApp.terminate(nil) }
+                    .keyboardShortcut(.cancelAction)
+                Button(saveTitle) {
+                    Task {
+                        await model.confirmAndSave()
+                        if model.saved { NSApp.terminate(nil) }
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .disabled(model.busy || model.saving || model.saved || model.includedCount == 0)
+            }
+            .controlSize(.large)
+        }
+        .disabled(model.saving || model.saved)
+    }
+
+    private var saveTitle: String {
+        guard model.items.count > 1 else { return "Termin erstellen" }
+        return model.includedCount == 1 ? "1 Termin erstellen" : "\(model.includedCount) Termine erstellen"
+    }
+
+    /// Several events: one row each with a checkbox; the opened row shows the editor below it.
+    private var eventList: some View {
+        VStack(alignment: .leading, spacing: Layout.rowSpacing) {
+            ForEach(Array(model.items.enumerated()), id: \.element.id) { index, item in
+                let open = index == model.selected
+                VStack(alignment: .leading, spacing: Layout.rowSpacing) {
+                    HStack(spacing: Layout.rowSpacing) {
+                        Toggle("Übernehmen", isOn: $model.items[index].included)
+                            .toggleStyle(.checkbox)
+                            .labelsHidden()
+                        Button { model.select(index) } label: {
+                            HStack(spacing: Layout.rowSpacing) {
+                                Text(rowTitle(open ? model.draft.title : item.draft.title))
+                                    .fontWeight(open ? .semibold : .regular)
+                                    .lineLimit(1)
+                                Spacer()
+                                Text(open ? summary(date: model.startDate, time: model.startTime, allDay: model.draft.allDay)
+                                          : summary(date: item.startDate, time: item.startTime, allDay: item.draft.allDay))
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
+                                Image(systemName: open ? "chevron.down" : "chevron.right")
+                                    .foregroundStyle(.tertiary)
+                                    .frame(width: 14)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, Layout.groupInset)
+                    .opacity(item.included ? 1 : 0.55)
+
+                    if open { editor }
+                }
+                .padding(.vertical, Layout.groupInset / 2)
+            }
+        }
+    }
+
+    private func rowTitle(_ title: String) -> String {
+        title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Ohne Titel" : title
+    }
+
+    private func summary(date: String, time: String, allDay: Bool) -> String {
+        allDay || time.isEmpty ? date : "\(date)  \(time)"
+    }
+
+    /// The fields of the opened event.
+    private var editor: some View {
+        VStack(alignment: .leading, spacing: Layout.groupSpacing) {
             if !model.draft.uncertainties.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(Array(model.draft.uncertainties.enumerated()), id: \.offset) { _, warning in
@@ -382,57 +495,10 @@ struct ContentView: View {
                         .frame(height: 76)
                         // The text view's inner line padding would indent the text past the label above.
                         .padding(.leading, -5)
-                    Divider()
-                    HStack(spacing: Layout.rowSpacing) {
-                        label("Kalender")
-                        Picker("Kalender", selection: calendarSelection) {
-                            Text("Standardkalender").tag("")
-                            ForEach(model.calendars, id: \.calendarIdentifier) { calendar in
-                                Text("\(calendar.title) · \(calendar.source.title)").tag(calendar.calendarIdentifier)
-                            }
-                        }
-                        .labelsHidden()
-                        Button { Task { await model.loadCalendars() } } label: {
-                            Image(systemName: "arrow.clockwise")
-                        }
-                        .buttonStyle(.borderless)
-                        .help("Kalender neu laden")
-                        .accessibilityLabel("Kalender neu laden")
-                    }
                 }
                 .padding(Layout.groupInset)
             }
-
-            DisclosureGroup("Originaltext") {
-                ScrollView {
-                    Text(model.source)
-                        .textSelection(.enabled)
-                        .font(.callout)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .frame(maxHeight: 140)
-            }
-
-            if !model.status.isEmpty { Text(model.status).font(.callout).textSelection(.enabled) }
-
-            HStack(spacing: Layout.rowSpacing) {
-                if model.saving { ProgressView().controlSize(.small) }
-                Spacer()
-                Button("Verwerfen") { NSApp.terminate(nil) }
-                    .keyboardShortcut(.cancelAction)
-                Button("Termin erstellen") {
-                    Task {
-                        await model.confirmAndSave()
-                        if model.saved { NSApp.terminate(nil) }
-                    }
-                }
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.defaultAction)
-                .disabled(model.busy || model.saving || model.saved)
-            }
-            .controlSize(.large)
         }
-        .disabled(model.saving || model.saved)
     }
 
     /// A stored calendar that is not loaded (yet) shows as the default calendar instead of an empty picker.
