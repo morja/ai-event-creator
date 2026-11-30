@@ -63,10 +63,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSApp.servicesProvider = self
         NSUpdateDynamicServices()
 
-        model.onExtractionFinished = { [weak self] in self?.showWindow() }
+        // The preview is taller than the loading view; centre the grown window again.
+        model.onExtractionFinished = { [weak self] in self?.showWindow(recenter: true) }
         Task { await model.loadCalendarsIfAuthorized() }
 
-        // A Services launch is not a default app launch. Stay invisible until the preview is ready.
+        // A Services launch is not a default app launch. The service request opens the window itself.
         let defaultLaunch = (notification.userInfo?[NSApplication.launchIsDefaultUserInfoKey] as? NSNumber)?.boolValue ?? true
         serviceLog.info("Default launch: \(defaultLaunch)")
         if defaultLaunch { showWindow() }
@@ -88,7 +89,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSApp.terminate(nil)
     }
 
-    func showWindow() {
+    func showWindow(recenter: Bool = false) {
         if window == nil {
             // The window follows the height of its content instead of opening at screen height.
             let host = NSHostingController(rootView: ContentView(model: model).frame(width: Layout.windowWidth))
@@ -108,7 +109,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         // The hosting controller reports its height only after layout. Size the window first, then
         // centre it on the screen under the pointer; centring the empty window left it off to one side.
-        if let window, !window.isVisible, let content = window.contentViewController?.view {
+        if let window, !window.isVisible || recenter, let content = window.contentViewController?.view {
             content.layoutSubtreeIfNeeded()
             window.setContentSize(content.fittingSize)
             let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main
@@ -155,7 +156,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return
         }
 
+        // Show the loading view right away: the click on the service is the moment macOS still lets
+        // the window come to the front, and the Dock icon appears with it.
         model.receive(text, automatic: true)
+        showWindow()
     }
 
     /// Buttons in mails hide their target in rich text only. List those links below the plain text.
@@ -275,18 +279,17 @@ struct ContentView: View {
     }
 
     private var progress: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            HStack(spacing: 12) {
-                ProgressView()
-                Text("Terminvorschau wird erstellt…").font(.title3)
-            }
+        VStack(spacing: Layout.groupSpacing) {
+            ProgressView()
+            Text("Terminvorschau wird erstellt…").font(.title3)
             Button("Abbrechen") {
                 model.cancel()
                 model.showsComposer = true
                 model.status = ""
             }
+            .controlSize(.large)
         }
-        .frame(maxWidth: .infinity, minHeight: 220, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: 200)
     }
 
     private var failure: some View {
