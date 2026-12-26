@@ -222,6 +222,8 @@ enum Layout {
     static let rowSpacing: CGFloat = 10
     static let groupInset: CGFloat = 8
     static let labelWidth: CGFloat = 64
+    /// A date or time field with its picker button; wide enough for a full date.
+    static let pickerWidth: CGFloat = 130
 }
 
 struct ContentView: View {
@@ -445,7 +447,10 @@ struct ContentView: View {
 
             GroupBox {
                 VStack(alignment: .leading, spacing: Layout.rowSpacing) {
-                    TextField("Titel", text: $model.draft.title)
+                    // A long title wraps, but stays one line of text: pasted line breaks become spaces.
+                    TextField("Titel", text: singleLineTitle, axis: .vertical)
+                        .lineLimit(1...4)
+                        .fixedSize(horizontal: false, vertical: true)
                         .font(.title3.weight(.semibold))
                         .textFieldStyle(.plain)
                     Divider()
@@ -508,6 +513,13 @@ struct ContentView: View {
         }
     }
 
+    private var singleLineTitle: Binding<String> {
+        Binding(
+            get: { model.draft.title },
+            set: { model.draft.title = $0.components(separatedBy: .newlines).filter { !$0.isEmpty }.joined(separator: " ") }
+        )
+    }
+
     /// A stored calendar that is not loaded (yet) shows as the default calendar instead of an empty picker.
     private var calendarSelection: Binding<String> {
         Binding(
@@ -525,9 +537,10 @@ struct ContentView: View {
     private func dateRow(date: Binding<String>, time: Binding<String>) -> some View {
         HStack(spacing: Layout.rowSpacing) {
             PreviewPickerField(text: date, presentation: model.presentation, date: true)
+                .frame(width: Layout.pickerWidth)
             if !model.draft.allDay {
                 PreviewPickerField(text: time, presentation: model.presentation, date: false)
-                    .frame(width: 130)
+                    .frame(width: Layout.pickerWidth)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
