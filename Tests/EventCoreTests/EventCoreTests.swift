@@ -849,13 +849,23 @@ final class EventCoreTests: XCTestCase {
         (undated.title, undated.allDay) = ("Module 6", true)
 
         let dentist = busy("Dentist", "2027-04-05 10:00", "2027-04-05 11:00")
-        model.readCalendar = { $0.mapValues { LoadedPeriod(window: $0, events: [dentist]) } }
+        model.readCalendar = { windows, hidden in
+            windows.mapValues { LoadedPeriod(window: $0, events: hidden.contains("work") ? [] : [dentist]) }
+        }
         model.load([dated, undated])
         XCTAssertEqual(model.items.map(\.included), [true, false])
 
         await model.refreshCalendarContext()
         XCTAssertEqual(model.overlapCount(for: model.items[0].id), 1)
         XCTAssertNil(model.overlapCount(for: model.items[1].id))
+
+        // A hidden calendar no longer counts, and hiding it asks for a new lookup.
+        let request = model.calendarRequest
+        model.hiddenCalendars = ["work"]
+        XCTAssertNotEqual(model.calendarRequest, request)
+        await model.refreshCalendarContext()
+        XCTAssertEqual(model.overlapCount(for: model.items[0].id), 0)
+        model.hiddenCalendars = []
 
         // Entering the date includes the event and looks up its days.
         model.select(1)

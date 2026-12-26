@@ -92,11 +92,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func showWindow(recenter: Bool = false) {
         if window == nil {
-            // The window follows the height of its content instead of opening at screen height.
+            // The content sets the smallest size; above that the window can be resized freely.
             let host = NSHostingController(rootView: ContentView(model: model))
-            host.sizingOptions = [.preferredContentSize]
+            host.sizingOptions = [.minSize]
             let window = NSWindow(contentViewController: host)
-            window.styleMask = [.titled, .closable, .miniaturizable]
+            window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
             window.title = "AIEventExtractor"
             window.toolbarStyle = .unified
             let toolbar = NSToolbar(identifier: "main")
@@ -112,8 +112,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // centre it on the screen under the pointer; centring the empty window left it off to one side.
         if let window, !window.isVisible || recenter, let content = window.contentViewController?.view {
             content.layoutSubtreeIfNeeded()
-            window.setContentSize(content.fittingSize)
             let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main
+            var size = content.fittingSize
+            if model.showsPreview {
+                let wanted = previewSize
+                let available = screen.map { window.contentRect(forFrameRect: $0.visibleFrame).size } ?? wanted
+                size.width = max(size.width, min(wanted.width, available.width))
+                size.height = max(size.height, min(wanted.height, available.height))
+            }
+            window.setContentSize(size)
             if let visible = screen?.visibleFrame {
                 let frame = window.frame
                 window.setFrameOrigin(NSPoint(x: visible.midX - frame.width / 2,
@@ -126,6 +133,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         serviceLog.info("App window visible: \(self.window?.isVisible ?? false), frame: \(NSStringFromRect(self.window?.frame ?? .zero))")
+    }
+
+    // MARK: Remembered window size
+
+    /// With and without the list of events the preview needs a different width.
+    private var previewSizeKey: String { model.items.count > 1 ? "previewSize.several" : "previewSize.single" }
+
+    private var previewSize: NSSize {
+        if let stored = UserDefaults.standard.string(forKey: previewSizeKey) {
+            let size = NSSizeFromString(stored)
+            if size.width > 0, size.height > 0 { return size }
+        }
+        let list = model.items.count > 1 ? Layout.listWidth : 0
+        return NSSize(width: list + Layout.editorWidth + Layout.calendarWidth, height: Layout.previewHeight)
+    }
+
+    func windowDidEndLiveResize(_ notification: Notification) {
+        guard model.showsPreview, let window else { return }
+        UserDefaults.standard.set(NSStringFromSize(window.contentRect(forFrameRect: window.frame).size), forKey: previewSizeKey)
     }
 
     @objc func createEvent(_ pasteboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
@@ -221,8 +247,9 @@ enum Layout {
     // The preview: list of events (only with several), editor, existing events.
     static let listWidth: CGFloat = 368
     static let editorWidth: CGFloat = 440
-    static let calendarWidth: CGFloat = 310
-    static let previewMinHeight: CGFloat = 440
+    static let calendarWidth: CGFloat = 470
+    static let calendarMinWidth: CGFloat = 380
+    static let previewHeight: CGFloat = 680
     static let windowPadding: CGFloat = 20
     static let groupSpacing: CGFloat = 16
     static let rowSpacing: CGFloat = 10
@@ -250,13 +277,9 @@ struct ContentView: View {
             }
         }
         // The columns of the preview bring their own padding, so their dividers reach the edges.
-        .padding(isPreview ? 0 : Layout.windowPadding)
-        .frame(width: isPreview ? nil : Layout.windowWidth, alignment: .leading)
+        .padding(model.showsPreview ? 0 : Layout.windowPadding)
+        .frame(minWidth: model.showsPreview ? nil : Layout.windowWidth, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .sheet(isPresented: $model.showSettings) { SettingsView(model: model) }
-    }
-
-    private var isPreview: Bool {
-        !model.saved && !model.showsComposer && !model.busy && model.hasPreview
     }
 
     private var composer: some View {
@@ -328,8 +351,8 @@ struct ContentView: View {
     /// Several events: list, editor and calendar. A single event leaves out the list.
     private var preview: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // The editor sets the height. The outer columns scroll inside it, so the window keeps
-            // its size while stepping through the list.
+            // The editor sets the smallest height, the outer columns scroll. Extra width goes to
+            // the calendar, extra height also to the notes.
             HStack(alignment: .top, spacing: 0) {
                 if model.items.count > 1 {
                     Color.clear.frame(width: Layout.listWidth).overlay { eventList }
@@ -341,16 +364,15 @@ struct ContentView: View {
                 }
                 .padding(Layout.windowPadding)
                 .frame(width: Layout.editorWidth)
-                .frame(minHeight: Layout.previewMinHeight, alignment: .top)
+                .frame(maxHeight: .infinity, alignment: .top)
                 Divider()
-                Color.clear.frame(width: Layout.calendarWidth).overlay { CalendarPane(model: model) }
+                Color.clear.frame(minWidth: Layout.calendarMinWidth, maxWidth: .infinity).overlay { CalendarPane(model: model) }
             }
-            .fixedSize()
+            .frame(maxHeight: .infinity)
 
             Divider()
             footer
         }
-        .fixedSize(horizontal: true, vertical: false)
         .disabled(model.saving || model.saved)
         .task(id: model.calendarRequest) { await model.refreshCalendarContext() }
         .onReceive(NotificationCenter.default.publisher(for: .EKEventStoreChanged).receive(on: RunLoop.main)) { _ in
@@ -366,7 +388,7 @@ struct ContentView: View {
                     .font(.callout)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxHeight: 140)
+            .frame(height: 120)
         }
     }
 
@@ -518,6 +540,8 @@ struct ContentView: View {
                 }
                 .padding(Layout.groupInset)
             }
+            // Extra height belongs to the notes; without this the date fields stretch.
+            .fixedSize(horizontal: false, vertical: true)
 
             GroupBox {
                 Grid(alignment: .leading, horizontalSpacing: Layout.rowSpacing, verticalSpacing: Layout.rowSpacing) {
@@ -541,6 +565,7 @@ struct ContentView: View {
                 .textFieldStyle(.roundedBorder)
                 .padding(Layout.groupInset)
             }
+            .fixedSize(horizontal: false, vertical: true)
 
             GroupBox {
                 VStack(alignment: .leading, spacing: Layout.rowSpacing) {
@@ -548,7 +573,7 @@ struct ContentView: View {
                     TextEditor(text: $model.draft.notes)
                         .font(.body)
                         .scrollContentBackground(.hidden)
-                        .frame(height: 76)
+                        .frame(minHeight: 76, maxHeight: .infinity)
                         // The text view's inner line padding would indent the text past the label above.
                         .padding(.leading, -5)
                 }
@@ -737,6 +762,10 @@ struct SettingsView: View {
                             Text("\(calendar.title) · \(calendar.source.title)").tag(calendar.calendarIdentifier)
                         }
                     }
+                }
+
+                if !model.allCalendars.isEmpty {
+                    GroupBox { CalendarChoice(model: model).padding(Layout.groupInset) }
                 }
 
                 Text("Der macOS-Dienst überträgt den ausgewählten Text sofort an den hier gewählten Anbieter. Erst „Termin erstellen“ schreibt in den Kalender.")

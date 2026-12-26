@@ -53,8 +53,18 @@ final class AppModel: ObservableObject {
     @Published var calendarAccess = EKEventStore.authorizationStatus(for: .event) == .fullAccess
     @Published var calendarRevision = 0
     /// Replaced in tests, which have no calendar access.
-    var readCalendar: @Sendable ([UUID: DateInterval]) async -> [UUID: LoadedPeriod] = { [reader = CalendarReader()] in
-        await reader.events(in: $0)
+    var readCalendar: @Sendable ([UUID: DateInterval], Set<String>) async -> [UUID: LoadedPeriod] = { [reader = CalendarReader()] in
+        await reader.events(in: $0, hiding: $1)
+    }
+
+    /// All calendars, also read-only and subscribed ones, for choosing which to compare with.
+    @Published var allCalendars: [EKCalendar] = []
+    /// Stored as the hidden ones, so that a calendar added later is compared with by default.
+    @Published var hiddenCalendars = Set(UserDefaults.standard.stringArray(forKey: "hiddenCalendars") ?? [])
+
+    func setCalendar(_ id: String, shown: Bool) {
+        if shown { hiddenCalendars.remove(id) } else { hiddenCalendars.insert(id) }
+        UserDefaults.standard.set(hiddenCalendars.sorted(), forKey: "hiddenCalendars")
     }
 
     private let store = EKEventStore()
@@ -171,7 +181,7 @@ final class AppModel: ObservableObject {
 
     /// Changes whenever the existing events have to be looked up again.
     var calendarRequest: [String] {
-        ["\(calendarAccess)", "\(calendarRevision)"] + editedItems.flatMap {
+        ["\(calendarAccess)", "\(calendarRevision)", hiddenCalendars.sorted().joined(separator: ",")] + editedItems.flatMap {
             [$0.id.uuidString, $0.startDate, $0.endDate, $0.startTime, $0.endTime, $0.draft.timeZone, "\($0.draft.allDay)"]
         }
     }
@@ -208,7 +218,7 @@ final class AppModel: ObservableObject {
             try? await Task.sleep(for: .milliseconds(250))
             guard !Task.isCancelled else { return }
         }
-        let loaded = await readCalendar(spans.mapValues { $0.window() })
+        let loaded = await readCalendar(spans.mapValues { $0.window() }, hiddenCalendars)
         guard !Task.isCancelled else { return }
         periods = loaded
     }
@@ -247,6 +257,8 @@ final class AppModel: ObservableObject {
 
     /// A preview is shown when the model found at least one event with a title.
     var hasPreview: Bool { items.contains { !$0.draft.title.isEmpty } || !draft.title.isEmpty }
+
+    var showsPreview: Bool { !saved && !showsComposer && !busy && hasPreview }
 
     func receive(_ text: String, automatic: Bool) {
         receive(text)
@@ -356,8 +368,9 @@ final class AppModel: ObservableObject {
             let granted = try await store.requestFullAccessToEvents()
             calendarAccess = granted
             guard granted else { throw DraftError("Calendar access was denied. Enable Create Event in System Settings → Privacy & Security → Calendars, then try again.") }
-            calendars = store.calendars(for: .event).filter(\.allowsContentModifications)
+            allCalendars = store.calendars(for: .event)
                 .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+            calendars = allCalendars.filter(\.allowsContentModifications)
             if !calendars.contains(where: { $0.calendarIdentifier == calendarID }) {
                 calendarID = calendars.first(where: { $0.calendarIdentifier == store.defaultCalendarForNewEvents?.calendarIdentifier })?.calendarIdentifier ?? calendars.first?.calendarIdentifier ?? ""
             }

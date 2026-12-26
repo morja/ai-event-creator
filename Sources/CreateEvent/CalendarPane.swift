@@ -1,3 +1,4 @@
+import EventKit
 import SwiftUI
 
 /// "2 Überschneidungen", "frei" or nothing while the calendar is still loading.
@@ -15,6 +16,8 @@ struct OverlapLabel: View {
 /// The right column: what is already in the calendars around the opened event.
 struct CalendarPane: View {
     @ObservedObject var model: AppModel
+
+    @State private var choosesCalendars = false
 
     private var span: EventSpan? { model.selectedID.flatMap { model.spans[$0] } }
     private var locale: Locale { model.presentation.locale }
@@ -50,6 +53,20 @@ struct CalendarPane: View {
                 Text(SpanText.period(span, locale: locale)).foregroundStyle(.secondary)
                 Spacer()
                 OverlapLabel(count: model.selectedID.flatMap { model.overlapCount(for: $0) })
+                if model.calendarAccess {
+                    Button { choosesCalendars = true } label: {
+                        Image(systemName: "line.3.horizontal.decrease.circle")
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Kalender für Überschneidungen auswählen")
+                    .popover(isPresented: $choosesCalendars) {
+                        ScrollView {
+                            CalendarChoice(model: model).padding(16)
+                        }
+                        .frame(width: 300)
+                        .frame(maxHeight: 420)
+                    }
+                }
             }
             .lineLimit(1)
 
@@ -59,6 +76,42 @@ struct CalendarPane: View {
                 Text("Uhrzeiten in \(TimeZone.current.identifier)").font(.caption).foregroundStyle(.secondary)
             }
         }
+    }
+}
+
+/// Which calendars are compared with new events. Used in the settings and next to the preview.
+struct CalendarChoice: View {
+    @ObservedObject var model: AppModel
+
+    private var accounts: [(name: String, calendars: [EKCalendar])] {
+        Dictionary(grouping: model.allCalendars) { $0.source?.title ?? "" }
+            .map { (name: $0.key, calendars: $0.value) }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Bei Überschneidungen berücksichtigen").fontWeight(.semibold)
+            ForEach(accounts, id: \.name) { account in
+                VStack(alignment: .leading, spacing: 6) {
+                    if !account.name.isEmpty { Text(account.name).font(.callout).foregroundStyle(.secondary) }
+                    ForEach(account.calendars, id: \.calendarIdentifier) { calendar in
+                        Toggle(isOn: shown(calendar.calendarIdentifier)) {
+                            HStack(spacing: 6) {
+                                Circle().fill(calendar.cgColor.map { Color(cgColor: $0) } ?? .gray).frame(width: 8, height: 8)
+                                Text(calendar.title).lineLimit(1)
+                            }
+                        }
+                        .toggleStyle(.checkbox)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func shown(_ id: String) -> Binding<Bool> {
+        Binding(get: { !model.hiddenCalendars.contains(id) }, set: { model.setCalendar(id, shown: $0) })
     }
 }
 
@@ -134,7 +187,9 @@ private struct DayView: View {
                 ForEach(events.filter { $0.start < day.end && $0.end > day.start }) { event in
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Circle().fill(event.allDay ? .gray : event.color).frame(width: 8, height: 8)
+                        // One width for all, so the titles line up.
                         Text(time(of: event, on: day)).monospacedDigit().foregroundStyle(.secondary)
+                            .frame(width: 62, alignment: .leading)
                         Text(event.title)
                             .lineLimit(2)
                             .foregroundStyle(span.overlaps(event) ? .primary : .secondary)
@@ -151,9 +206,9 @@ private struct DayView: View {
     }
 
     private func time(of event: BusyEvent, on day: DateInterval) -> String {
-        if event.allDay { return "ganztägig" }
+        if event.allDay || (event.start <= day.start && event.end >= day.end) { return "ganztägig" }
         if event.start >= day.start { return SpanText.text(event.start, "jmm", locale) }
-        return event.end < day.end ? "bis \(SpanText.text(event.end, "jmm", locale))" : "ganztägig"
+        return "bis \(SpanText.text(event.end, "jmm", locale))"
     }
 }
 

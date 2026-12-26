@@ -53,9 +53,13 @@ struct LoadedPeriod: Sendable, Equatable {
 actor CalendarReader {
     private lazy var store = EKEventStore()
 
-    func events(in windows: [UUID: DateInterval]) -> [UUID: LoadedPeriod] {
-        windows.mapValues { window in
-            let predicate = store.predicateForEvents(withStart: window.start, end: window.end, calendars: nil)
+    /// Reads all calendars except the hidden ones.
+    func events(in windows: [UUID: DateInterval], hiding hidden: Set<String>) -> [UUID: LoadedPeriod] {
+        let shown = store.calendars(for: .event).filter { !hidden.contains($0.calendarIdentifier) }
+        return windows.mapValues { window in
+            // EventKit would read every calendar when given none.
+            guard !shown.isEmpty else { return LoadedPeriod(window: window, events: []) }
+            let predicate = store.predicateForEvents(withStart: window.start, end: window.end, calendars: shown)
             var seen = Set<String>()
             let events = store.events(matching: predicate)
                 .filter { !Self.isIgnored($0) }
