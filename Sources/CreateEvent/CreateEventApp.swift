@@ -472,9 +472,13 @@ struct ContentView: View {
 
             GroupBox {
                 Grid(alignment: .leading, horizontalSpacing: Layout.rowSpacing, verticalSpacing: Layout.rowSpacing) {
-                    GridRow {
+                    GridRow(alignment: .firstTextBaseline) {
                         label("Ort")
-                        TextField("Optional", text: $model.draft.location)
+                        // A pasted address often has several lines; the field and the window grow with it.
+                        // Without fixedSize a wrapped line leaves the field too low and clips its text.
+                        TextField("Optional", text: $model.draft.location, axis: .vertical)
+                            .lineLimit(1...6)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     GridRow {
                         label("Link")
