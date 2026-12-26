@@ -1,0 +1,591 @@
+<!doctype html>
+<!--
+  Mock template: comparison grid (form 5A2 from DM-5 in Cockpit, rule in
+  design-baseline, Mock-Ablauf point 4). Copy this file to
+  docs/mocks/DM-<n>-<name>.html and change only:
+
+    1. TOKENS          the :root blocks, with the project's own values
+    2. DRAWINGS CSS    styles for the drawn screens, scoped under .draw;
+                       never a class starting with mk-, which the machinery
+                       uses (.mk-grid, .mk-cell); .diff is the one shared class
+    3. TEMPLATES       one <template> per drawn screen
+    4. MOCK            the data block at the end: title, variants, rows
+
+  Everything marked MACHINERY stays as it is, so every mock behaves the same.
+  The example content (DM-0) is replaced completely.
+-->
+<html lang="de" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>AI Event Creator · DM-1 Andere Termine</title>
+<style>
+/* ======================================================================
+   1. TOKENS: replace with the project's values (light and dark).
+      The machinery uses exactly these names.
+   ====================================================================== */
+:root {
+  --field: #ffffff; --warn: #a85a00; --font: system-ui, sans-serif;
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px; --s7: 48px;
+  --r-small: 6px; --r-medium: 10px; --r-large: 16px;
+  --fs-caption: 12.5px; --lh-caption: 17px;
+  --fs-body: 15px; --lh-body: 21px;
+  --fs-heading: 18px; --lh-heading: 24px;
+  --fs-title: 22px; --lh-title: 28px;
+  --fs-display: 28px; --lh-display: 34px;
+  --control: 34px; --control-small: 24px;
+  --paper: #f3f2f4; --surface: #ffffff; --sunk: #ebeaed;
+  --ink: #1d1d1f; --muted: #66656b; --faint: #98979d; --line: #dcdbe0;
+  --accent: #2460d8; --accent-ink: #ffffff; --accent-soft: #e2eafb;
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.06), 0 4px 16px rgb(0 0 0 / 0.06);
+  --raised: 0 2px 4px rgb(0 0 0 / 0.12), 0 8px 24px rgb(0 0 0 / 0.14);
+  --frame-line: #cfced4;
+}
+:root[data-theme="dark"] { --field: #38353c; --warn: #f0a94a;
+  --paper: #1b1a1e; --surface: #2c2a30; --sunk: #151417;
+  --ink: #ececee; --muted: #a3a1a9; --faint: #77757d; --line: #45434a;
+  --accent: #6f9cf5; --accent-ink: #0d1a35; --accent-soft: #26324d;
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 4px 16px rgb(0 0 0 / 0.3);
+  --raised: 0 2px 4px rgb(0 0 0 / 0.5), 0 8px 24px rgb(0 0 0 / 0.5);
+  --frame-line: #45434a;
+}
+
+/* ======================================================================
+   MACHINERY: page, grid, big view, switch, answer bar. Do not change.
+   ====================================================================== */
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--sunk); color: var(--ink); font-family: var(--font); font-size: var(--fs-body); line-height: var(--lh-body); overflow-x: hidden; }
+h1, h2, h3, h4, h5, p, figure { margin: 0; }
+button { font: inherit; color: inherit; }
+button:focus-visible, [role="button"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+[hidden] { display: none !important; }
+
+/* Page head: project, optional session line, title, the one question; light/dark at the right */
+.mk-wrap { max-width: 1840px; margin: 0 auto; padding: 0 var(--s5) var(--s7); }
+.mk-mtop { padding: var(--s6) 0 var(--s4); display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--s3) var(--s5); }
+.mk-mtop .mk-txt { display: flex; flex-direction: column; gap: var(--s1); min-width: 0; }
+.mk-mtop .mk-proj { color: var(--muted); font-size: var(--fs-caption); line-height: var(--lh-caption); font-weight: 600; }
+.mk-mtop .mk-sess { color: var(--muted); font-size: var(--fs-caption); line-height: var(--lh-caption); }
+.mk-mtop h1 { margin-top: var(--s2); font-size: var(--fs-display); line-height: var(--lh-display); font-weight: 700; text-wrap: balance; }
+.mk-mtop .mk-q { margin-top: var(--s1); max-width: 72ch; }
+.mk-theme { display: inline-flex; align-items: center; gap: var(--s2); color: var(--muted); font-size: var(--fs-caption); line-height: var(--lh-caption); }
+
+.mk-seg { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 2px; border-radius: var(--r-medium); background: var(--surface); box-shadow: 0 0 0 1px var(--frame-line); }
+.mk-seg button { border: 0; background: transparent; padding: var(--s1) var(--s3); border-radius: var(--r-small); color: var(--muted); cursor: pointer; white-space: nowrap; }
+.mk-seg button[aria-pressed="true"] { background: var(--sunk); color: var(--ink); font-weight: 600; }
+.mk-seg button b { color: var(--ink); font-weight: 700; margin-right: var(--s1); }
+.mk-seg.mk-small button { font-size: var(--fs-caption); line-height: var(--lh-caption); }
+
+/* Variant head: ID, name, recommendation, one sentence */
+.mk-key { flex: none; min-width: 44px; height: 36px; padding: 0 var(--s2); border-radius: var(--r-medium); background: var(--ink); color: var(--surface); display: inline-flex; align-items: center; justify-content: center; font-size: var(--fs-heading); line-height: 1; font-weight: 700; }
+.mk-rec { display: inline-flex; align-items: center; height: var(--control-small); padding: 0 var(--s2); border-radius: var(--r-small); background: var(--accent-soft); color: var(--accent); font-size: var(--fs-caption); line-height: var(--lh-caption); font-weight: 600; white-space: nowrap; }
+.mk-vh { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); font-size: var(--fs-heading); line-height: var(--lh-heading); font-weight: 700; }
+.mk-vt { color: var(--muted); max-width: 64ch; }
+.mk-cap { color: var(--muted); font-size: var(--fs-caption); line-height: var(--lh-caption); font-weight: 600; }
+.diff { outline: 2px dashed var(--accent); outline-offset: 3px; border-radius: var(--r-small); }
+
+/* What is the same in all variants: one line, or folded with pictures */
+.mk-sameline { margin-top: var(--s5); color: var(--muted); max-width: 72ch; }
+details.mk-same { margin-top: var(--s5); }
+details.mk-same summary { cursor: pointer; font-weight: 600; }
+.mk-sameshots { display: flex; flex-wrap: wrap; gap: var(--s5); margin-top: var(--s3); align-items: flex-start; }
+.mk-shot { display: flex; flex-direction: column; gap: var(--s2); width: 100%; min-width: 0; }
+.mk-howto { margin-top: var(--s7); padding: var(--s3) var(--s4); background: var(--surface); border: 1px solid var(--frame-line); border-radius: var(--r-medium); max-width: 72ch; }
+.mk-howto b { font-weight: 600; }
+
+/* Drawn screens are scaled to their place, never above 100 % */
+.mk-fitbox { width: 100%; min-width: 0; display: flex; justify-content: center; }
+.mk-fit { flex: none; }
+
+/* Buttons of the page itself (not of the drawn screens) */
+.mk-mbtn { display: inline-flex; align-items: center; justify-content: center; gap: var(--s2); height: var(--control); min-width: 104px; padding: 0 var(--s3); border: 1px solid var(--line); border-radius: var(--r-small); background: var(--surface); color: var(--ink); cursor: pointer; white-space: nowrap; }
+.mk-mbtn:hover { background: var(--sunk); }
+.mk-mbtn[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.mk-mbtn.mk-primary { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.mk-mbtn:disabled { border-color: var(--line); background: var(--sunk); color: var(--faint); cursor: default; }
+
+/* Answer bar at the bottom (answer by click) */
+.mk-answerbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; background: var(--surface); border-top: 1px solid var(--line); box-shadow: var(--raised); }
+.mk-abin { max-width: 1840px; margin: 0 auto; padding: var(--s3) var(--s5); display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); min-height: 60px; }
+.mk-abin .mk-lbl { color: var(--muted); }
+.mk-abin .mk-chosen { font-weight: 700; }
+.mk-abin .mk-ok { color: var(--accent); font-size: var(--fs-caption); line-height: var(--lh-caption); font-weight: 600; }
+.mk-abin .mk-mbtn { margin-left: auto; }
+body.mk-hasbar .mk-wrap { padding-bottom: 112px; }
+
+/* Parts: several decisions as tabs; the chosen ID shows in its tab */
+.mk-parts { margin-bottom: var(--s4); }
+.mk-parts button { padding: var(--s2) var(--s3); }
+.mk-tabpick { color: var(--accent); font-weight: 700; }
+.mk-pq { margin-bottom: var(--s2); max-width: 72ch; }
+.mk-abin .mk-open { color: var(--muted); font-size: var(--fs-caption); line-height: var(--lh-caption); }
+
+/* Grid: columns are variants, rows are the screens that differ */
+.mk-ghead, .mk-grid { display: grid; grid-template-columns: var(--tpl); column-gap: var(--s5); }
+.mk-ghead { position: sticky; top: 0; z-index: 4; background: var(--sunk); padding: var(--s3) 0; border-bottom: 1px solid var(--frame-line); }
+.mk-gh { display: flex; flex-direction: column; align-items: flex-start; gap: var(--s2); min-width: 0; }
+.mk-gh .mk-mbtn { margin-top: auto; }
+.mk-ghint { margin-top: var(--s2); color: var(--muted); font-size: var(--fs-caption); line-height: var(--lh-caption); }
+.mk-ghint .mk-ph { display: none; }
+.mk-rowlabel { grid-column: 1 / -1; margin: var(--s6) 0 var(--s2); }
+.mk-cell { min-width: 0; padding: var(--s3); background: var(--paper); border: 1px solid var(--frame-line); border-radius: var(--r-large); cursor: zoom-in; display: flex; flex-direction: column; gap: var(--s2); }
+.mk-cell:hover { border-color: var(--faint); }
+.mk-cell.mk-same { cursor: default; border-style: dashed; background: transparent; color: var(--muted); align-items: center; justify-content: center; text-align: center; min-height: 120px; }
+.mk-cell.mk-same:hover { border-color: var(--frame-line); }
+.mk-clabel { display: none; }
+.mk-dots { display: none; }
+
+/* Big view of one picture, switchable in place */
+.mk-ovl { position: fixed; inset: 0; z-index: 20; background: var(--sunk); overflow: auto; }
+.mk-ovtop { position: sticky; top: 0; z-index: 1; background: var(--sunk); display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); padding: var(--s3) var(--s5); border-bottom: 1px solid var(--frame-line); }
+.mk-ovtop .mk-mbtn { margin-left: auto; min-width: 0; }
+.mk-ovbody { padding: var(--s5); display: flex; justify-content: center; }
+.mk-ovbody .mk-cell.mk-same { min-height: 240px; width: min(100%, 512px); }
+
+/* Switch at the picture: only for a small difference (layout "switch") */
+.mk-ctool { position: sticky; top: 0; z-index: 4; background: var(--sunk); padding: var(--s3) 0; border-bottom: 1px solid var(--frame-line); display: flex; flex-direction: column; gap: var(--s2); }
+.mk-ctrow { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); }
+.mk-ctrow .mk-mbtn { margin-left: auto; }
+.mk-ct { color: var(--muted); min-height: calc(2 * var(--lh-body)); max-width: 72ch; }
+.mk-slots { display: flex; flex-wrap: wrap; gap: var(--s5); margin-top: var(--s4); align-items: flex-start; }
+.mk-slot { display: flex; flex-direction: column; gap: var(--s2); min-width: 0; width: 100%; }
+.mk-swap { display: grid; padding: var(--s3); background: var(--paper); border: 1px solid var(--frame-line); border-radius: var(--r-large); }
+.mk-layer { grid-area: 1 / 1; visibility: hidden; min-width: 0; }
+.mk-layer.mk-on { visibility: visible; }
+.mk-layer .mk-fitbox { justify-content: flex-start; }
+.mk-sameph { height: 100%; min-height: 120px; display: flex; align-items: center; justify-content: center; text-align: center; padding: var(--s4); color: var(--muted); border: 1px dashed var(--frame-line); border-radius: var(--r-medium); }
+
+/* Phone width: one column per screen width, swiped sideways; all rows move together */
+@media (max-width: 720px) {
+  .mk-wrap { padding: 0 var(--s4) var(--s7); }
+  .mk-mtop { padding-top: var(--s5); }
+  .mk-mtop h1 { font-size: var(--fs-title); line-height: var(--lh-title); }
+  .mk-abin { padding: var(--s3) var(--s4); }
+  .mk-ascroll { overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; margin: 0 calc(var(--s4) * -1); padding: 0 var(--s4); scroll-padding: 0 var(--s4); }
+  .mk-ascroll::-webkit-scrollbar { display: none; }
+  .mk-ghead, .mk-grid { grid-template-columns: repeat(var(--cols), calc(100vw - 2 * var(--s4))); column-gap: var(--s4); }
+  .mk-ghead { position: static; border-bottom: 0; padding-top: var(--s2); }
+  .mk-gh { scroll-snap-align: start; }
+  .mk-rowlabel { display: none; }
+  .mk-clabel { display: block; }
+  .mk-cell { margin-top: var(--s4); }
+  .mk-ghint .mk-pc { display: none; }
+  .mk-ghint .mk-ph { display: inline; }
+  .mk-dots { display: flex; align-items: center; gap: var(--s2); position: sticky; top: 0; z-index: 4; background: var(--sunk); padding: var(--s2) 0; border-bottom: 1px solid var(--frame-line); }
+  .mk-dots button { border: 1px solid var(--frame-line); background: var(--surface); color: var(--muted); border-radius: var(--r-small); height: 32px; min-width: 52px; padding: 0 var(--s2); font-weight: 700; cursor: pointer; }
+  .mk-dots button[aria-current="true"] { background: var(--ink); color: var(--surface); border-color: var(--ink); }
+  .mk-ovtop, .mk-ovbody { padding-left: var(--s4); padding-right: var(--s4); }
+  .mk-ct { min-height: calc(3 * var(--lh-body)); }
+  .mk-ctrow .mk-mbtn { margin-left: 0; }
+}
+
+/* ======================================================================
+   2. DRAWINGS CSS: styles of the drawn screens, scoped under .draw.
+      Take the project's components (same spacing and type roles as the
+      app or site), so the mock is not nicer than what can be built.
+      The example below is replaced.
+   ====================================================================== */
+.draw {
+  .win { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; font-size: 13px; line-height: 17px; color: var(--ink); box-shadow: var(--shadow); }
+  .bar { height: 48px; display: flex; align-items: center; gap: 8px; padding: 0 14px; border-bottom: 1px solid var(--line); font-weight: 600; font-size: 15px; }
+  .bar i { width: 12px; height: 12px; border-radius: 50%; background: var(--faint); }
+  .bar span { margin-left: 12px; }
+  .cols { display: flex; }
+  .main { width: 558px; padding: 20px; display: flex; flex-direction: column; gap: 16px; }
+  .box { border: 1px solid var(--line); border-radius: 6px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+  .tt { font-size: 15px; line-height: 20px; font-weight: 600; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+  .r { display: flex; align-items: center; gap: 10px; }
+  .l { width: 64px; flex: none; color: var(--muted); }
+  .f { background: var(--field); border: 1px solid var(--line); border-radius: 5px; padding: 3px 9px; width: 110px; }
+  .f.w { width: auto; flex: 1; }
+  .btns { display: flex; justify-content: flex-end; gap: 10px; }
+  .b { padding: 5px 12px; border-radius: 6px; border: 1px solid var(--line); }
+  .b.p { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  .hd { display: flex; justify-content: space-between; color: var(--muted); }
+  .warn { color: var(--warn); }
+  .ev { display: flex; align-items: baseline; gap: 10px; padding: 3px 8px; margin: 0 -8px; }
+  .ev .t { width: 86px; flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .ev .n { flex: 1; } .ev .c { color: var(--muted); }
+  .ev.new { background: var(--accent-soft); border-radius: 5px; font-weight: 600; } .ev.new .t { color: inherit; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; align-self: center; }
+  .day { color: var(--muted); font-weight: 600; margin-top: 4px; }
+  .evs { display: flex; flex-direction: column; gap: 2px; }
+  .side { border-left: 1px solid var(--line); padding: 20px 16px; display: flex; flex-direction: column; gap: 10px; }
+  .tl { position: relative; flex: 1; min-height: 470px; display: flex; gap: 4px; padding-left: 40px; }
+  .h { position: absolute; left: 0; right: 0; border-top: 1px solid var(--line); color: var(--muted); font-size: 11px; line-height: 14px; }
+  .dc { position: relative; flex: 1; }
+  .bl { position: absolute; left: 0; right: 0; border-radius: 4px; padding: 2px 6px; font-size: 11px; line-height: 14px; background: var(--sunk); border-left: 3px solid; overflow: hidden; }
+  .bl.new { background: var(--accent-soft); border-color: var(--accent); font-weight: 600; }
+  .dh { display: flex; gap: 4px; padding-left: 40px; color: var(--muted); font-size: 11px; } .dh span { flex: 1; text-align: center; }
+}
+</style>
+</head>
+<body>
+
+<!-- ======================================================================
+     3. TEMPLATES: one <template> per drawn screen, referenced in MOCK by id.
+        The example below is replaced.
+     ====================================================================== -->
+<template id="a1"><div class="win" style="width:560px"><div class="bar"><i></i><i></i><i></i><span>AIEventExtractor</span></div><div class="cols"><div class="main"><div class="box"><div class="tt">Weihnachtsfeier</div><div class="r"><span class="l"></span>☐ Ganztägig</div><div class="r"><span class="l">Beginn</span><span class="f">27.12.2026</span><span class="f">19:00</span></div><div class="r"><span class="l">Ende</span><span class="f">27.12.2026</span><span class="f">21:00</span></div></div><div class="box"><div class="hd"><span>Sonntag, 27. Dezember</span><span class="warn">Überschneidet sich mit 1 Termin</span></div><div class="evs"><div class="ev"><span class="dot" style="background:#4f9d69"></span><span class="t">10:00–11:00</span><span class="n">Zahnarzt</span><span class="c">Privat</span></div><div class="ev"><span class="dot" style="background:#a565b8"></span><span class="t">18:00–19:30</span><span class="n">Abendessen bei Lena</span><span class="c">Familie</span></div><div class="ev new"><span class="dot" style="background:var(--accent)"></span><span class="t">19:00–21:00</span><span class="n">Weihnachtsfeier</span><span class="c">Neu</span></div><div class="ev"><span class="dot" style="background:#4f9d69"></span><span class="t">21:30–22:30</span><span class="n">Telefonat Jonas</span><span class="c">Privat</span></div></div></div><div class="box"><div class="r"><span class="l">Ort</span><span class="f w">Leopoldstr. 46a, 80802 München</span></div><div class="r"><span class="l">Kalender</span><span class="f w">Kalender · Mailbox</span></div></div><div class="btns"><span class="b">Verwerfen</span><span class="b p">Termin erstellen</span></div></div></div></div></template>
+<template id="a2"><div class="win" style="width:560px"><div class="bar"><i></i><i></i><i></i><span>AIEventExtractor</span></div><div class="cols"><div class="main"><div class="box"><div class="tt">Seminarwochenende</div><div class="r"><span class="l"></span>☑ Ganztägig</div><div class="r"><span class="l">Beginn</span><span class="f">08.01.2027</span></div><div class="r"><span class="l">Bis</span><span class="f">10.01.2027</span></div></div><div class="box"><div class="hd"><span>8. bis 10. Januar</span><span class="warn">2 Termine im Zeitraum</span></div><div class="evs"><div class="day">Fr, 8. Januar</div><div class="ev"><span class="dot" style="background:#c77b30"></span><span class="t">09:00–10:00</span><span class="n">Teamrunde</span><span class="c">Arbeit</span></div><div class="day">Sa, 9. Januar</div><div class="ev"><span class="dot" style="background:#a565b8"></span><span class="t">11:00–12:30</span><span class="n">Brunch mit Mara</span><span class="c">Familie</span></div><div class="day">So, 10. Januar</div><div class="ev"><span class="c">Keine Termine</span></div></div></div><div class="box"><div class="r"><span class="l">Ort</span><span class="f w">Seminarhaus am See</span></div><div class="r"><span class="l">Kalender</span><span class="f w">Kalender · Mailbox</span></div></div><div class="btns"><span class="b">Verwerfen</span><span class="b p">Termin erstellen</span></div></div></div></div></template>
+<template id="b1"><div class="win" style="width:840px"><div class="bar"><i></i><i></i><i></i><span>AIEventExtractor</span></div><div class="cols"><div class="main"><div class="box"><div class="tt">Weihnachtsfeier</div><div class="r"><span class="l"></span>☐ Ganztägig</div><div class="r"><span class="l">Beginn</span><span class="f">27.12.2026</span><span class="f">19:00</span></div><div class="r"><span class="l">Ende</span><span class="f">27.12.2026</span><span class="f">21:00</span></div></div><div class="box"><div class="r"><span class="l">Ort</span><span class="f w">Leopoldstr. 46a, 80802 München</span></div><div class="r"><span class="l">Kalender</span><span class="f w">Kalender · Mailbox</span></div></div><div class="btns"><span class="b">Verwerfen</span><span class="b p">Termin erstellen</span></div></div><div class="side" style="width:280px"><div class="hd"><span>So, 27. Dez.</span><span class="warn">1 Überschneidung</span></div><div class="tl"><div class="h" style="top:0px">09:00</div><div class="h" style="top:66px">11:00</div><div class="h" style="top:132px">13:00</div><div class="h" style="top:198px">15:00</div><div class="h" style="top:264px">17:00</div><div class="h" style="top:330px">19:00</div><div class="h" style="top:396px">21:00</div><div class="h" style="top:462px">23:00</div><div class="dc"><div class="bl" style="top:34px;height:31px;left:0;right:0;border-color:#4f9d69">Zahnarzt</div><div class="bl" style="top:298px;height:47.5px;left:0;right:50%;border-color:#a565b8">Abendessen bei Lena</div><div class="bl new" style="top:331px;height:64px;left:52%;right:0">Weihnachtsfeier</div><div class="bl" style="top:413.5px;height:31.0px;left:0;right:0;border-color:#4f9d69">Telefonat Jonas</div></div></div></div></div></div></template>
+<template id="b2"><div class="win" style="width:840px"><div class="bar"><i></i><i></i><i></i><span>AIEventExtractor</span></div><div class="cols"><div class="main"><div class="box"><div class="tt">Seminarwochenende</div><div class="r"><span class="l"></span>☑ Ganztägig</div><div class="r"><span class="l">Beginn</span><span class="f">08.01.2027</span></div><div class="r"><span class="l">Bis</span><span class="f">10.01.2027</span></div></div><div class="box"><div class="r"><span class="l">Ort</span><span class="f w">Seminarhaus am See</span></div><div class="r"><span class="l">Kalender</span><span class="f w">Kalender · Mailbox</span></div></div><div class="btns"><span class="b">Verwerfen</span><span class="b p">Termin erstellen</span></div></div><div class="side" style="width:280px"><div class="hd"><span>8. bis 10. Januar</span></div><div class="dh"><span>Fr 8.</span><span>Sa 9.</span><span>So 10.</span></div><div style="margin-left:40px"><div class="bl new" style="position:static">Seminarwochenende</div></div><div class="tl"><div class="h" style="top:0px">09:00</div><div class="h" style="top:66px">11:00</div><div class="h" style="top:132px">13:00</div><div class="h" style="top:198px">15:00</div><div class="h" style="top:264px">17:00</div><div class="h" style="top:330px">19:00</div><div class="h" style="top:396px">21:00</div><div class="h" style="top:462px">23:00</div><div class="dc"><div class="bl" style="top:1px;height:31px;left:0;right:0;border-color:#c77b30">Teamrunde</div></div><div class="dc"><div class="bl" style="top:67px;height:47.5px;left:0;right:0;border-color:#a565b8">Brunch mit Mara</div></div><div class="dc"></div></div></div></div></div></template>
+<template id="c1"><div class="win" style="width:560px"><div class="bar"><i></i><i></i><i></i><span>AIEventExtractor</span></div><div class="cols"><div class="main"><div class="box"><div class="tt">Weihnachtsfeier</div><div class="r"><span class="l"></span>☐ Ganztägig</div><div class="r"><span class="l">Beginn</span><span class="f">27.12.2026</span><span class="f">19:00</span></div><div class="r"><span class="l">Ende</span><span class="f">27.12.2026</span><span class="f">21:00</span></div><div class="r"><span class="l">Am Tag</span><span class="warn" style="flex:1">Überschneidet sich mit „Abendessen bei Lena“, 2 weitere Termine</span><span class="c">›</span></div></div><div class="box"><div class="r"><span class="l">Ort</span><span class="f w">Leopoldstr. 46a, 80802 München</span></div><div class="r"><span class="l">Kalender</span><span class="f w">Kalender · Mailbox</span></div></div><div class="btns"><span class="b">Verwerfen</span><span class="b p">Termin erstellen</span></div></div></div></div></template>
+<template id="c2"><div class="win" style="width:560px"><div class="bar"><i></i><i></i><i></i><span>AIEventExtractor</span></div><div class="cols"><div class="main"><div class="box"><div class="tt">Seminarwochenende</div><div class="r"><span class="l"></span>☑ Ganztägig</div><div class="r"><span class="l">Beginn</span><span class="f">08.01.2027</span></div><div class="r"><span class="l">Bis</span><span class="f">10.01.2027</span></div><div class="r"><span class="l">Zeitraum</span><span class="" style="flex:1">2 Termine im Zeitraum</span><span class="c">›</span></div></div><div class="box"><div class="r"><span class="l">Ort</span><span class="f w">Seminarhaus am See</span></div><div class="r"><span class="l">Kalender</span><span class="f w">Kalender · Mailbox</span></div></div><div class="btns"><span class="b">Verwerfen</span><span class="b p">Termin erstellen</span></div></div></div></div></template>
+
+<main class="mk-wrap draw" id="page"></main>
+
+<script>
+// ======================================================================
+// 4. MOCK: the only data a mock needs. Replace the example.
+//
+// project, title, question  page head; title starts with the mock number
+// session                   "" for a customer mock; for Mathis' own mocks
+//                           the session name and date
+// layout                    "grid" (default) or "switch": a switch above
+//                           the picture, ONLY when one spot differs and all
+//                           else stays in place; mark that spot with class="diff"
+// answer                    "click": "Wählen" per variant and the bar below,
+//                           which holds one ID per part across all tabs
+//                           ("73-1b, 73-2a"; inside the ticket plugin it
+//                           fills the item's choice field, on its own
+//                           "Alles kopieren" copies it); "text": no buttons,
+//                           one line how to answer
+// parts                     several decisions in one mock (at most three):
+//                           [{ label: "Teil 1: Im Wochenplan", question,
+//                           layout, variants, rows, same }], one tab each;
+//                           without parts, layout/variants/rows/same below
+//                           are the single decision
+// variants                  at most three; key with the mock number ("28A"),
+//                           in parts with the part number too ("28-1a",
+//                           "28-1b", then "28-2a"),
+//                           name, text = ONE sentence what is different,
+//                           rec: true for the recommendation
+// rows                      at most three screens that differ; label short;
+//                           cells per key: { tpl, w } (w = drawn width in px)
+//                           or { same: "Wie 0A" } for a picture that equals
+//                           another variant's
+// same                      what all variants share: { text } as one line, or
+//                           { text, shots: [{ label, tpl, w }] } folded
+// ======================================================================
+const MOCK = {
+  project: "AI Event Creator",
+  session: "Session: Andere Termine in der Vorschau · 26. Dezember 2026",
+  title: "DM-1: Andere Termine am selben Tag",
+  question: "Wie soll das Fenster zeigen, was an dem Tag oder im Zeitraum schon im Kalender steht?",
+  layout: "grid",
+  answer: "click",
+  variants: [
+    { key: "1A", name: "Liste", rec: true, text: "Die Termine stehen unter den Daten, der neue ist an seiner Stelle einsortiert." },
+    { key: "1B", name: "Tagesleiste", text: "Rechts zeigt eine Zeitleiste den Tag mit Lücken, das Fenster wird breiter." },
+    { key: "1C", name: "Eine Zeile", text: "Nur ein kurzer Hinweis, ein Klick klappt die Liste auf." },
+  ],
+  rows: [
+    { label: "Abendtermin mit Überschneidung", cells: { "1A": { tpl: "a1", w: 560 }, "1B": { tpl: "b1", w: 840 }, "1C": { tpl: "c1", w: 560 } } },
+    { label: "Mehrere Tage", cells: { "1A": { tpl: "a2", w: 560 }, "1B": { tpl: "b2", w: 840 }, "1C": { tpl: "c2", w: 560 } } },
+  ],
+  same: { text: "Gezeichnet ohne Link, Zeitzone, Notizen und Originaltext; diese bleiben in allen Varianten, wie sie sind." },
+};
+
+// ======================================================================
+// MACHINERY: builds the page from MOCK and runs it. Do not change.
+// ======================================================================
+(() => {
+  // Contract with Simple Tickets (README of the plugin, "Choosing in a preview"):
+  // the mock posts the whole choice ("73-1b, 73-2a") to the page that shows or
+  // opened it; the customer page answers with TICKET_RECEIVED when it put that
+  // value into the item's choice field.
+  const TICKET_MESSAGE = "simple-tickets:choice";
+  const TICKET_RECEIVED = "simple-tickets:choice-received";
+  const host = window.opener || (window.parent !== window ? window.parent : null);
+
+  const $ = (s, el = document) => el.querySelector(s);
+  const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+  const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+  const tplHtml = (id) => {
+    const t = document.getElementById(id);
+    if (!t) throw new Error(`Template #${id} fehlt`);
+    return t.innerHTML;
+  };
+  const fit = (w, html) => `<div class="mk-fitbox"><div class="mk-fit" data-w="${w}" style="width:${w}px">${html}</div></div>`;
+
+  // A mock with one decision is its own single part; with several, each part is a tab.
+  const M = MOCK;
+  const PARTS = M.parts || [{ label: "", question: "", layout: M.layout, variants: M.variants, rows: M.rows, same: M.same }];
+  const many = PARTS.length > 1;
+  const click = M.answer === "click";
+  const recOf = (P) => (P.variants.find((v) => v.rec) || P.variants[0]).key;
+
+  // Per-viewer memory: the choices and the open tab survive switching tabs and a reload.
+  const storeKey = `mk:${M.project}:${M.title}`;
+  const load = () => { try { return JSON.parse(localStorage.getItem(storeKey) || "{}"); } catch { return {}; } };
+  const save = () => { try { localStorage.setItem(storeKey, JSON.stringify({ picks, tab })); } catch { /* private window */ } };
+  const stored = load();
+  const picks = {};
+  for (const [i, k] of Object.entries(stored.picks || {})) {
+    if (PARTS[i] && PARTS[i].variants.some((v) => v.key === k)) picks[i] = k;
+  }
+  let tab = Number.isInteger(stored.tab) && PARTS[stored.tab] ? stored.tab : 0;
+
+  const vhead = (v) => `<div class="mk-vh"><span class="mk-key">${v.key}</span>${esc(v.name)}${v.rec ? `<span class="mk-rec">Empfehlung</span>` : ""}</div>`;
+  const pickBtn = (k, pi) => (click ? `<button type="button" class="mk-mbtn" data-pick="${k}" data-part="${pi}" aria-label="${k} wählen" aria-pressed="false">Wählen</button>` : "");
+  const sameBlock = (P) => {
+    if (!P.same) return "";
+    if (!P.same.shots) return `<p class="mk-sameline">${esc(P.same.text)}</p>`;
+    return `<details class="mk-same"><summary>${esc(P.same.text)}</summary><div class="mk-sameshots">${P.same.shots
+      .map((s) => `<figure class="mk-shot" style="max-width:${s.w}px"><figcaption class="mk-cap">${esc(s.label)}</figcaption>${fit(s.w, tplHtml(s.tpl))}</figure>`).join("")}</div></details>`;
+  };
+
+  // ---------- Grid ----------
+  const grid = (P, pi) => {
+    const V = P.variants;
+    const widest = (k) => Math.max(...P.rows.map((r) => r.cells[k].w || 0), 200);
+    const tpl = V.map((v) => `minmax(0, ${widest(v.key)}fr)`).join(" ");
+    const head = V.map((v) => `<div class="mk-gh">${vhead(v)}<p class="mk-vt">${esc(v.text)}</p>${pickBtn(v.key, pi)}</div>`).join("");
+    const rows = P.rows.map((r, ri) =>
+      `<p class="mk-rowlabel mk-cap">${esc(r.label)}</p>` +
+      V.map((v) => {
+        const c = r.cells[v.key];
+        const label = `${v.key} · ${r.label}`;
+        if (c.same) return `<div class="mk-cell mk-same" data-row="${ri}" data-v="${v.key}" data-label="${esc(label)}"><span class="mk-clabel mk-cap">${esc(r.label)}</span>${esc(c.same)}</div>`;
+        return `<div class="mk-cell" role="button" tabindex="0" data-row="${ri}" data-v="${v.key}" data-label="${esc(label)}" aria-label="${esc(label)}, groß ansehen"><span class="mk-clabel mk-cap">${esc(r.label)}</span>${fit(c.w, tplHtml(c.tpl))}</div>`;
+      }).join("")
+    ).join("");
+    return `
+      <div class="mk-dots" aria-label="Varianten">${V.map((v) => `<button type="button" data-go="${v.key}">${v.key}</button>`).join("")}</div>
+      <div class="mk-ascroll" style="--tpl:${tpl}; --cols:${V.length}">
+        <div class="mk-ghead">${head}</div>
+        <p class="mk-ghint"><span class="mk-pc">Klick auf ein Bild zeigt es groß.</span><span class="mk-ph">Zur Seite wischen für die nächste Variante; Tippen zeigt ein Bild groß.</span></p>
+        <div class="mk-grid">${rows}</div>
+      </div>
+      ${sameBlock(P)}
+      <div class="mk-ovl" hidden role="dialog" aria-label="Großansicht">
+        <div class="mk-ovtop"><span class="mk-cap"></span><div class="mk-seg">${V.map((v) => `<button type="button" data-ov="${v.key}"><b>${v.key}</b>${esc(v.name)}</button>`).join("")}</div><button type="button" class="mk-mbtn mk-close">Schließen</button></div>
+        <div class="mk-ovbody"></div>
+      </div>`;
+  };
+
+  // ---------- Switch (small difference only) ----------
+  const textOf = (v) => `${esc(v.text)}${v.rec ? ` <span class="mk-rec">Empfehlung</span>` : ""}`;
+  const switcher = (P, pi) => {
+    const V = P.variants;
+    const rec = recOf(P);
+    const tool = `
+      <div class="mk-ctool">
+        <div class="mk-ctrow">
+          <div class="mk-seg" aria-label="Variante">${V.map((v) => `<button type="button" data-sw="${v.key}" aria-pressed="${v.key === rec}"><b>${v.key}</b>${esc(v.name)}</button>`).join("")}</div>
+          ${pickBtn(rec, pi)}
+        </div>
+        <p class="mk-ct">${textOf(V.find((v) => v.key === rec))}</p>
+      </div>`;
+    const slots = P.rows.map((r) => {
+      const maxW = Math.max(...V.map((v) => r.cells[v.key].w || 0));
+      const layers = V.map((v) => {
+        const c = r.cells[v.key];
+        const inner = c.same ? `<div class="mk-sameph">${esc(c.same)}</div>` : fit(c.w, tplHtml(c.tpl));
+        return `<div class="mk-layer ${v.key === rec ? "mk-on" : ""}" data-layer="${v.key}">${inner}</div>`;
+      }).join("");
+      return `<div class="mk-slot" style="max-width:${maxW + 26}px"><p class="mk-cap">${esc(r.label)}</p><div class="mk-swap">${layers}</div></div>`;
+    }).join("");
+    return `${tool}<div class="mk-slots">${slots}</div>${sameBlock(P)}`;
+  };
+
+  // ---------- Page ----------
+  const tabLabel = (P, pi) => `${esc(P.label || `Teil ${pi + 1}`)}<span class="mk-tabpick">${picks[pi] ? ` · ${picks[pi]}` : ""}</span>`;
+  const parts = PARTS.map((P, pi) => `
+    <section class="mk-part" data-part="${pi}" ${pi === tab ? "" : "hidden"}>
+      ${P.question ? `<p class="mk-pq">${esc(P.question)}</p>` : ""}
+      ${P.layout === "switch" ? switcher(P, pi) : grid(P, pi)}
+    </section>`).join("");
+  const howtoExample = PARTS.map(recOf).join(", ");
+  document.title = `${M.project} · ${M.title.replace(":", "")}`;
+  $("#page").innerHTML = `
+    <header class="mk-mtop">
+      <div class="mk-txt">
+        <p class="mk-proj">${esc(M.project)}</p>
+        ${M.session ? `<p class="mk-sess">${esc(M.session)}</p>` : ""}
+        <h1>${esc(M.title)}</h1>
+        ${M.question ? `<p class="mk-q">${esc(M.question)}</p>` : ""}
+      </div>
+      <div class="mk-theme">Anzeige<div class="mk-seg mk-small" aria-label="Hell oder dunkel"><button type="button" data-theme-set="light" aria-pressed="true">Hell</button><button type="button" data-theme-set="dark" aria-pressed="false">Dunkel</button></div></div>
+    </header>
+    ${many ? `<div class="mk-seg mk-parts" aria-label="Teile">${PARTS.map((P, pi) => `<button type="button" data-tab="${pi}" aria-pressed="${pi === tab}">${tabLabel(P, pi)}</button>`).join("")}</div>` : ""}
+    ${parts}
+    ${click ? "" : `<p class="mk-howto"><b>So antwortest du:</b> Schreib ${many ? "die Kennungen" : "die Kennung"} ins Feld, zum Beispiel ${howtoExample}.</p>`}`;
+
+  if (click) {
+    document.body.insertAdjacentHTML("beforeend", `
+      <div class="mk-answerbar"><div class="mk-abin">
+        <span class="mk-lbl">Deine Wahl:</span><span class="mk-chosen">noch keine</span><span class="mk-open"></span><span class="mk-ok" hidden></span>
+        ${host ? "" : `<button type="button" class="mk-mbtn mk-primary mk-copy" disabled>${many ? "Alles kopieren" : "Kennung kopieren"}</button>`}
+      </div></div>`);
+    document.body.classList.add("mk-hasbar");
+  }
+
+  // ---------- Scale drawn screens (hidden parts measure 0, so again on every tab change) ----------
+  const fitAll = (root = document) => {
+    for (const box of $$(".mk-fitbox", root)) {
+      if (!box.clientWidth) continue;
+      const f = box.firstElementChild;
+      f.style.zoom = String(Math.min(1, box.clientWidth / Number(f.dataset.w)));
+    }
+  };
+  new ResizeObserver(() => fitAll()).observe(document.body);
+  fitAll();
+
+  // ---------- Choosing: one ID per part, all parts together in the bar ----------
+  let taken = false;     // the customer page confirmed it took the choice
+  let waited = false;    // no confirmation came in time
+  const bar = $(".mk-answerbar");
+  const combined = () => PARTS.map((_, i) => picks[i]).filter(Boolean).join(", ");
+  const showPick = () => {
+    for (const b of $$("[data-pick]")) {
+      const on = picks[b.dataset.part] === b.dataset.pick;
+      b.setAttribute("aria-pressed", String(on));
+      b.textContent = on ? "Gewählt" : "Wählen";
+    }
+    for (const b of $$("[data-tab]")) $(".mk-tabpick", b).textContent = picks[b.dataset.tab] ? ` · ${picks[b.dataset.tab]}` : "";
+    if (!bar) return;
+    const value = combined();
+    $(".mk-chosen", bar).textContent = value || "noch keine";
+    // Parts still without a choice, so nothing is forgotten before copying
+    const open = PARTS.map((P, i) => (picks[i] ? null : P.label ? P.label.split(":")[0] : `Teil ${i + 1}`)).filter(Boolean);
+    $(".mk-open", bar).textContent = many && value && open.length ? `noch offen: ${open.join(", ")}` : "";
+    // Inside the ticket plugin: say whether the choice reached the field
+    const ok = $(".mk-ok", bar);
+    ok.hidden = !(value && host && (taken || waited));
+    ok.textContent = taken ? "Übernommen. Auf der Kundenseite mit „Wahl senden“ abschicken." : `Schreib ${value} ins Feld auf der Kundenseite.`;
+    const copy = $(".mk-copy", bar);
+    if (copy) { copy.disabled = !value; copy.textContent = many ? "Alles kopieren" : "Kennung kopieren"; }
+  };
+  const choose = (k, pi) => {
+    // A second click on the chosen variant takes the choice back
+    if (picks[pi] === k) delete picks[pi];
+    else picks[pi] = k;
+    save();
+    taken = false;
+    waited = false;
+    const value = combined();
+    if (host && value) {
+      host.postMessage({ type: TICKET_MESSAGE, value }, "*");
+      setTimeout(() => { if (combined() === value && !taken) { waited = true; showPick(); } }, 400);
+    }
+    showPick();
+  };
+  window.addEventListener("message", (e) => {
+    if (e.source === host && e.data && e.data.type === TICKET_RECEIVED && e.data.value === combined()) { taken = true; showPick(); }
+  });
+  const copyBtn = bar && $(".mk-copy", bar);
+  if (copyBtn) copyBtn.addEventListener("click", async () => {
+    const value = combined();
+    try { await navigator.clipboard.writeText(value); copyBtn.textContent = "Kopiert"; } catch { copyBtn.textContent = value; }
+  });
+
+  // ---------- Tabs ----------
+  const showTab = (i) => {
+    tab = i;
+    save();
+    for (const b of $$("[data-tab]")) b.setAttribute("aria-pressed", String(Number(b.dataset.tab) === i));
+    for (const s of $$(".mk-part")) s.hidden = Number(s.dataset.part) !== i;
+    const sec = $(`.mk-part[data-part="${i}"]`);
+    fitAll(sec);
+    initDots(sec);
+  };
+
+  // ---------- Phone: key buttons follow the swipe ----------
+  const initDots = (sec) => {
+    const sc = $(".mk-ascroll", sec);
+    const dots = $$(".mk-dots [data-go]", sec);
+    if (!sc || !dots.length || sc.dataset.dots) return;
+    sc.dataset.dots = "1";
+    const step = () => { const c = $(".mk-gh", sec); return c ? c.getBoundingClientRect().width + 16 : 1; };
+    const update = () => {
+      const i = Math.round(sc.scrollLeft / step());
+      dots.forEach((d, j) => d.setAttribute("aria-current", String(i === j)));
+    };
+    sc.addEventListener("scroll", update, { passive: true });
+    dots.forEach((d, j) => d.addEventListener("click", () => sc.scrollTo({ left: j * step(), behavior: "smooth" })));
+    update();
+  };
+  initDots($(`.mk-part[data-part="${tab}"]`));
+
+  // ---------- Big view ----------
+  let ovRow = null;
+  const ovlOf = (sec) => $(".mk-ovl", sec);
+  const showOv = (sec, v) => {
+    const ovl = ovlOf(sec);
+    const cell = $(`.mk-grid .mk-cell[data-row="${ovRow}"][data-v="${v}"]`, sec);
+    const body = $(".mk-ovbody", ovl);
+    body.innerHTML = "";
+    if (cell.classList.contains("mk-same")) {
+      const ph = document.createElement("div");
+      ph.className = "mk-cell mk-same";
+      ph.textContent = cell.lastChild.textContent.trim();
+      body.append(ph);
+    } else {
+      const f = $(".mk-fit", cell).cloneNode(true);
+      f.style.zoom = "1";
+      body.append(f);
+    }
+    $(".mk-cap", ovl).textContent = cell.dataset.label;
+    for (const b of $$("[data-ov]", ovl)) b.setAttribute("aria-pressed", String(b.dataset.ov === v));
+  };
+  const openOv = (sec, cell) => {
+    ovRow = cell.dataset.row;
+    ovlOf(sec).hidden = false;
+    document.body.style.overflow = "hidden";
+    showOv(sec, cell.dataset.v);
+    $(".mk-close", ovlOf(sec)).focus();
+  };
+  const closeOv = () => {
+    for (const o of $$(".mk-ovl")) o.hidden = true;
+    document.body.style.overflow = "";
+  };
+
+  // ---------- Switch ----------
+  const showSw = (sec, btn) => {
+    const P = PARTS[Number(sec.dataset.part)];
+    const v = btn.dataset.sw;
+    for (const b of $$("[data-sw]", sec)) b.setAttribute("aria-pressed", String(b === btn));
+    for (const l of $$("[data-layer]", sec)) l.classList.toggle("mk-on", l.dataset.layer === v);
+    $(".mk-ct", sec).innerHTML = textOf(P.variants.find((x) => x.key === v));
+    const p = $(".mk-ctool [data-pick]", sec);
+    if (p) { p.dataset.pick = v; p.setAttribute("aria-label", `${v} wählen`); showPick(); }
+  };
+
+  // ---------- Light and dark ----------
+  const setTheme = (t) => {
+    document.documentElement.dataset.theme = t;
+    for (const b of $$("[data-theme-set]")) b.setAttribute("aria-pressed", String(b.dataset.themeSet === t));
+  };
+  if (new URLSearchParams(location.search).get("theme") === "dark") setTheme("dark");
+
+  // ---------- One handler for all clicks ----------
+  document.addEventListener("click", (e) => {
+    const t = e.target;
+    const sec = t.closest(".mk-part");
+    const pick = t.closest("[data-pick]");
+    if (pick) { choose(pick.dataset.pick, pick.dataset.part); return; }
+    const tb = t.closest("[data-tab]");
+    if (tb) { showTab(Number(tb.dataset.tab)); return; }
+    const theme = t.closest("[data-theme-set]");
+    if (theme) { setTheme(theme.dataset.themeSet); return; }
+    const sw = t.closest("[data-sw]");
+    if (sw && sec) { showSw(sec, sw); return; }
+    const ov = t.closest("[data-ov]");
+    if (ov && sec) { showOv(sec, ov.dataset.ov); return; }
+    if (t.closest(".mk-ovl .mk-close")) { closeOv(); return; }
+    const cell = t.closest(".mk-grid .mk-cell:not(.mk-same)");
+    if (cell && sec) openOv(sec, cell);
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeOv();
+    if ((e.key === "Enter" || e.key === " ") && e.target.matches("[role='button']")) { e.preventDefault(); e.target.click(); }
+  });
+  showPick();
+})();
+</script>
+</body>
+</html>
