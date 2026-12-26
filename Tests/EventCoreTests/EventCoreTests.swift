@@ -797,4 +797,84 @@ final class EventCoreTests: XCTestCase {
         model.items[1].included = false
         XCTAssertEqual(model.includedCount, 1)
     }
+
+    // MARK: Existing events next to the preview
+
+    private func local(_ text: String) -> Date {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd HH:mm"
+        return formatter.date(from: text)!
+    }
+
+    private func busy(_ title: String, _ start: String, _ end: String, allDay: Bool = false) -> BusyEvent {
+        BusyEvent(id: title, title: title, start: local(start), end: local(end), allDay: allDay)
+    }
+
+    func testOverlapsCountTimedEventsOnly() {
+        let span = EventSpan(start: local("2027-04-03 00:00"), end: local("2027-04-08 00:00"), allDay: true)
+        XCTAssertTrue(span.overlaps(busy("Dentist", "2027-04-05 10:00", "2027-04-05 11:00")))
+        XCTAssertFalse(span.overlaps(busy("Birthday", "2027-04-04 00:00", "2027-04-04 23:59", allDay: true)))
+        XCTAssertFalse(span.overlaps(busy("Day before", "2027-04-02 16:00", "2027-04-02 17:00")))
+
+        // Events that only touch do not overlap.
+        let evening = EventSpan(start: local("2026-12-27 19:00"), end: local("2026-12-27 21:00"), allDay: false)
+        XCTAssertFalse(evening.overlaps(busy("Until seven", "2026-12-27 18:00", "2026-12-27 19:00")))
+        XCTAssertFalse(evening.overlaps(busy("From nine", "2026-12-27 21:00", "2026-12-27 22:00")))
+    }
+
+    func testWindowShowsNeighbouringDaysOrTheWholeDay() {
+        let days = EventSpan(start: local("2027-04-03 00:00"), end: local("2027-04-08 00:00"), allDay: true).window()
+        XCTAssertEqual(days, DateInterval(start: local("2027-04-02 00:00"), end: local("2027-04-09 00:00")))
+
+        let night = EventSpan(start: local("2026-12-27 22:00"), end: local("2026-12-28 02:00"), allDay: false).window()
+        XCTAssertEqual(night, DateInterval(start: local("2026-12-27 00:00"), end: local("2026-12-28 02:00")))
+    }
+
+    func testLanesShareTheWidthOnlyWhereBlocksOverlap() {
+        let intervals = [("10:00", "11:00"), ("18:00", "19:30"), ("19:00", "21:00"), ("21:00", "22:00")].map {
+            DateInterval(start: local("2026-12-27 \($0.0)"), end: local("2026-12-27 \($0.1)"))
+        }
+        XCTAssertEqual(LaneLayout.slots(for: intervals),
+                       [.init(lane: 0, count: 1), .init(lane: 0, count: 2), .init(lane: 1, count: 2), .init(lane: 0, count: 1)])
+    }
+
+    @MainActor func testPreviewCountsOverlapsAndWaitsForMissingDate() async {
+        let model = AppModel()
+        model.germanDates = true
+        model.calendarAccess = true
+        var dated = EventDraft()
+        (dated.title, dated.startDate, dated.endDate, dated.allDay) = ("Module 1", "2027-04-03", "2027-04-07", true)
+        var undated = EventDraft()
+        (undated.title, undated.allDay) = ("Module 6", true)
+
+        let dentist = busy("Dentist", "2027-04-05 10:00", "2027-04-05 11:00")
+        model.readCalendar = { $0.mapValues { LoadedPeriod(window: $0, events: [dentist]) } }
+        model.load([dated, undated])
+        XCTAssertEqual(model.items.map(\.included), [true, false])
+
+        await model.refreshCalendarContext()
+        XCTAssertEqual(model.overlapCount(for: model.items[0].id), 1)
+        XCTAssertNil(model.overlapCount(for: model.items[1].id))
+
+        // Entering the date includes the event and looks up its days.
+        model.select(1)
+        (model.startDate, model.endDate) = ("04.04.2028", "05.04.2028")
+        await model.refreshCalendarContext()
+        XCTAssertEqual(model.items.map(\.included), [true, true])
+        XCTAssertEqual(model.overlapCount(for: model.items[1].id), 0)
+
+        // Edited dates make the loaded days stale until they are read again.
+        model.endDate = "09.04.2028"
+        model.updateSpans()
+        XCTAssertNil(model.overlapCount(for: model.items[1].id))
+    }
+
+    @MainActor func testSingleEventWithoutDateStaysChosen() {
+        let model = AppModel()
+        var draft = EventDraft()
+        draft.title = "Party"
+        model.load([draft])
+        XCTAssertEqual(model.includedCount, 1)
+    }
 }

@@ -1,4 +1,5 @@
 import AppKit
+import EventKit
 import OSLog
 import SwiftUI
 import EventCore
@@ -92,7 +93,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func showWindow(recenter: Bool = false) {
         if window == nil {
             // The window follows the height of its content instead of opening at screen height.
-            let host = NSHostingController(rootView: ContentView(model: model).frame(width: Layout.windowWidth))
+            let host = NSHostingController(rootView: ContentView(model: model))
             host.sizingOptions = [.preferredContentSize]
             let window = NSWindow(contentViewController: host)
             window.styleMask = [.titled, .closable, .miniaturizable]
@@ -217,6 +218,11 @@ extension AppDelegate: NSToolbarDelegate {
 /// together than the groups themselves.
 enum Layout {
     static let windowWidth: CGFloat = 560
+    // The preview: list of events (only with several), editor, existing events.
+    static let listWidth: CGFloat = 368
+    static let editorWidth: CGFloat = 440
+    static let calendarWidth: CGFloat = 310
+    static let previewMinHeight: CGFloat = 440
     static let windowPadding: CGFloat = 20
     static let groupSpacing: CGFloat = 16
     static let rowSpacing: CGFloat = 10
@@ -243,8 +249,9 @@ struct ContentView: View {
                 preview
             }
         }
-        .padding(Layout.windowPadding)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        // The columns of the preview bring their own padding, so their dividers reach the edges.
+        .padding(isPreview ? 0 : Layout.windowPadding)
+        .frame(width: isPreview ? nil : Layout.windowWidth, alignment: .leading)
         .sheet(isPresented: $model.showSettings) { SettingsView(model: model) }
     }
 
@@ -318,17 +325,61 @@ struct ContentView: View {
         .frame(maxWidth: .infinity, minHeight: 220, alignment: .leading)
     }
 
+    /// Several events: list, editor and calendar. A single event leaves out the list.
     private var preview: some View {
-        VStack(alignment: .leading, spacing: Layout.groupSpacing) {
-            if model.items.count > 1 {
-                eventList
-            } else {
-                editor
+        VStack(alignment: .leading, spacing: 0) {
+            // The editor sets the height. The outer columns scroll inside it, so the window keeps
+            // its size while stepping through the list.
+            HStack(alignment: .top, spacing: 0) {
+                if model.items.count > 1 {
+                    Color.clear.frame(width: Layout.listWidth).overlay { eventList }
+                    Divider()
+                }
+                VStack(alignment: .leading, spacing: Layout.groupSpacing) {
+                    editor
+                    sourceText
+                }
+                .padding(Layout.windowPadding)
+                .frame(width: Layout.editorWidth)
+                .frame(minHeight: Layout.previewMinHeight, alignment: .top)
+                Divider()
+                Color.clear.frame(width: Layout.calendarWidth).overlay { CalendarPane(model: model) }
             }
+            .fixedSize()
 
-            GroupBox {
+            Divider()
+            footer
+        }
+        .fixedSize(horizontal: true, vertical: false)
+        .disabled(model.saving || model.saved)
+        .task(id: model.calendarRequest) { await model.refreshCalendarContext() }
+        .onReceive(NotificationCenter.default.publisher(for: .EKEventStoreChanged).receive(on: RunLoop.main)) { _ in
+            model.calendarRevision += 1
+        }
+    }
+
+    private var sourceText: some View {
+        DisclosureGroup("Originaltext") {
+            ScrollView {
+                Text(model.source)
+                    .textSelection(.enabled)
+                    .font(.callout)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(maxHeight: 140)
+        }
+    }
+
+    /// Calendar choice and actions apply to all events, so they span the columns.
+    private var footer: some View {
+        VStack(alignment: .leading, spacing: Layout.rowSpacing) {
+            if !model.status.isEmpty {
+                Text(model.status).font(.callout).textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: Layout.rowSpacing) {
+                label("Kalender")
                 HStack(spacing: Layout.rowSpacing) {
-                    label("Kalender")
                     Picker("Kalender", selection: calendarSelection) {
                         Text("Standardkalender").tag("")
                         ForEach(model.calendars, id: \.calendarIdentifier) { calendar in
@@ -342,41 +393,29 @@ struct ContentView: View {
                     .buttonStyle(.borderless)
                     .help("Kalender neu laden")
                     .accessibilityLabel("Kalender neu laden")
-                    Spacer(minLength: 0)
                 }
-                .padding(Layout.groupInset)
-            }
-
-            DisclosureGroup("Originaltext") {
-                ScrollView {
-                    Text(model.source)
-                        .textSelection(.enabled)
-                        .font(.callout)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .frame(maxHeight: 140)
-            }
-
-            if !model.status.isEmpty { Text(model.status).font(.callout).textSelection(.enabled) }
-
-            HStack(spacing: Layout.rowSpacing) {
-                if model.saving { ProgressView().controlSize(.small) }
+                .frame(maxWidth: 290, alignment: .leading)
                 Spacer()
-                Button("Verwerfen") { NSApp.terminate(nil) }
-                    .keyboardShortcut(.cancelAction)
-                Button(saveTitle) {
-                    Task {
-                        await model.confirmAndSave()
-                        if model.saved { NSApp.terminate(nil) }
+
+                if model.saving { ProgressView().controlSize(.small) }
+                Group {
+                    Button("Verwerfen") { NSApp.terminate(nil) }
+                        .keyboardShortcut(.cancelAction)
+                    Button(saveTitle) {
+                        Task {
+                            await model.confirmAndSave()
+                            if model.saved { NSApp.terminate(nil) }
+                        }
                     }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(model.busy || model.saving || model.saved || model.includedCount == 0)
                 }
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.defaultAction)
-                .disabled(model.busy || model.saving || model.saved || model.includedCount == 0)
+                .controlSize(.large)
             }
-            .controlSize(.large)
         }
-        .disabled(model.saving || model.saved)
+        .padding(.horizontal, Layout.windowPadding)
+        .padding(.vertical, 14)
     }
 
     private var saveTitle: String {
@@ -384,50 +423,55 @@ struct ContentView: View {
         return model.includedCount == 1 ? "1 Termin erstellen" : "\(model.includedCount) Termine erstellen"
     }
 
-    /// Several events: one row each with a checkbox; the opened row shows the editor below it.
+    /// One row per event with its dates and how many existing events it overlaps.
     private var eventList: some View {
-        VStack(alignment: .leading, spacing: Layout.rowSpacing) {
-            ForEach(Array(model.items.enumerated()), id: \.element.id) { index, item in
-                let open = index == model.selected
-                VStack(alignment: .leading, spacing: Layout.rowSpacing) {
-                    HStack(spacing: Layout.rowSpacing) {
-                        Toggle("Übernehmen", isOn: $model.items[index].included)
-                            .toggleStyle(.checkbox)
-                            .labelsHidden()
-                        Button { model.select(index) } label: {
-                            HStack(spacing: Layout.rowSpacing) {
-                                Text(rowTitle(open ? model.draft.title : item.draft.title))
-                                    .fontWeight(open ? .semibold : .regular)
-                                    .lineLimit(1)
-                                Spacer()
-                                Text(open ? summary(date: model.startDate, time: model.startTime, allDay: model.draft.allDay)
-                                          : summary(date: item.startDate, time: item.startTime, allDay: item.draft.allDay))
-                                    .foregroundStyle(.secondary)
-                                    .monospacedDigit()
-                                Image(systemName: open ? "chevron.down" : "chevron.right")
-                                    .foregroundStyle(.tertiary)
-                                    .frame(width: 14)
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    .padding(.horizontal, Layout.groupInset)
-                    .opacity(item.included ? 1 : 0.55)
-
-                    if open { editor }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(Array(model.items.enumerated()), id: \.element.id) { index, item in
+                    row(index, item)
                 }
-                .padding(.vertical, Layout.groupInset / 2)
             }
+            .padding(Layout.windowPadding / 2)
         }
+    }
+
+    private func row(_ index: Int, _ item: EventItem) -> some View {
+        let open = index == model.selected
+        return HStack(alignment: .firstTextBaseline, spacing: Layout.rowSpacing) {
+            Toggle("Übernehmen", isOn: $model.items[index].included)
+                .toggleStyle(.checkbox)
+                .labelsHidden()
+            Button { model.select(index) } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(rowTitle(open ? model.draft.title : item.draft.title))
+                        .fontWeight(.semibold)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                    HStack {
+                        if let span = model.spans[item.id] {
+                            Text(SpanText.row(span, locale: model.presentation.locale)).foregroundStyle(.secondary)
+                            Spacer()
+                            OverlapLabel(count: model.overlapCount(for: item.id))
+                        } else {
+                            Text("Datum fehlt").foregroundStyle(.orange)
+                            Spacer()
+                        }
+                    }
+                    .lineLimit(1)
+                }
+                .opacity(item.included ? 1 : 0.6)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(open ? .isSelected : [])
+        }
+        .padding(.horizontal, Layout.rowSpacing)
+        .padding(.vertical, 8)
+        .background(open ? Color.accentColor.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: 6))
     }
 
     private func rowTitle(_ title: String) -> String {
         title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Ohne Titel" : title
-    }
-
-    private func summary(date: String, time: String, allDay: Bool) -> String {
-        allDay || time.isEmpty ? date : "\(date)  \(time)"
     }
 
     /// The fields of the opened event.

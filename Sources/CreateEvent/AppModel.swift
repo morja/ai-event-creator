@@ -13,6 +13,8 @@ struct EventItem: Identifiable {
     var startTime: String
     var endTime: String
     var included = true
+    /// Left out only because the text named no date; entering one includes the event again.
+    var waitsForDate = false
 }
 
 @MainActor
@@ -44,6 +46,17 @@ final class AppModel: ObservableObject {
     @Published var discovering = false
     @Published var modelStatus = ""
     @Published var germanDates = UserDefaults.standard.object(forKey: "germanDates") as? Bool ?? (Locale.current.language.languageCode?.identifier == "de")
+
+    // What is already in the calendars around each new event, by the id of the item.
+    @Published var spans: [UUID: EventSpan] = [:]
+    @Published var periods: [UUID: LoadedPeriod] = [:]
+    @Published var calendarAccess = EKEventStore.authorizationStatus(for: .event) == .fullAccess
+    @Published var calendarRevision = 0
+    /// Replaced in tests, which have no calendar access.
+    var readCalendar: @Sendable ([UUID: DateInterval]) async -> [UUID: LoadedPeriod] = { [reader = CalendarReader()] in
+        await reader.events(in: $0)
+    }
+
     private let store = EKEventStore()
     private let extractionLog = Logger(subsystem: "org.aieventextractor.mac", category: "extraction")
     private var extraction: Task<Void, Never>?
@@ -129,6 +142,86 @@ final class AppModel: ObservableObject {
         selected = 0
         draft = items.first?.draft ?? EventDraft()
         syncFields()
+
+        // One event without a date must not block saving the others. A single event stays chosen.
+        updateSpans()
+        if items.count > 1 {
+            for index in items.indices where spans[items[index].id] == nil {
+                items[index].included = false
+                items[index].waitsForDate = true
+            }
+        }
+    }
+
+    // MARK: Existing events
+
+    var selectedID: UUID? { items.indices.contains(selected) ? items[selected].id : nil }
+
+    /// The items including the unsaved edits of the opened one.
+    private var editedItems: [EventItem] {
+        var result = items
+        guard result.indices.contains(selected) else { return result }
+        result[selected].draft = draft
+        result[selected].startDate = startDate
+        result[selected].endDate = endDate
+        result[selected].startTime = startTime
+        result[selected].endTime = endTime
+        return result
+    }
+
+    /// Changes whenever the existing events have to be looked up again.
+    var calendarRequest: [String] {
+        ["\(calendarAccess)", "\(calendarRevision)"] + editedItems.flatMap {
+            [$0.id.uuidString, $0.startDate, $0.endDate, $0.startTime, $0.endTime, $0.draft.timeZone, "\($0.draft.allDay)"]
+        }
+    }
+
+    private func span(of item: EventItem) -> EventSpan? {
+        // Only the dates matter here; a missing title or a broken link is reported on saving.
+        var item = item
+        item.draft.title = "-"
+        item.draft.url = ""
+        item.draft.location = ""
+        item.draft.notes = ""
+        // All-day events have no zone in the calendar and are compared by this Mac's days.
+        if item.draft.allDay { item.draft.timeZone = TimeZone.current.identifier }
+        guard let event = try? validated(item) else { return nil }
+        return EventSpan(start: event.start, end: event.end, allDay: item.draft.allDay)
+    }
+
+    func updateSpans() {
+        var updated: [UUID: EventSpan] = [:]
+        for item in editedItems { updated[item.id] = span(of: item) }
+        if updated != spans { spans = updated }
+        for index in items.indices where items[index].waitsForDate && updated[items[index].id] != nil {
+            items[index].included = true
+            items[index].waitsForDate = false
+        }
+    }
+
+    func refreshCalendarContext() async {
+        updateSpans()
+        guard calendarAccess, !spans.isEmpty else { return }
+
+        // Wait for a pause in typing, but show the first result right away.
+        if !periods.isEmpty {
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+        }
+        let loaded = await readCalendar(spans.mapValues { $0.window() })
+        guard !Task.isCancelled else { return }
+        periods = loaded
+    }
+
+    /// Existing events around an item; nil while they are loading or without calendar access.
+    func events(for id: UUID) -> [BusyEvent]? {
+        guard let span = spans[id], let period = periods[id], period.window == span.window() else { return nil }
+        return period.events
+    }
+
+    func overlapCount(for id: UUID) -> Int? {
+        guard let span = spans[id], let events = events(for: id) else { return nil }
+        return events.filter(span.overlaps).count
     }
 
     /// Open another event for editing and keep the edits of the one that was open.
@@ -261,6 +354,7 @@ final class AppModel: ObservableObject {
         do {
             // Full access is needed to list real calendars for the user's explicit choice.
             let granted = try await store.requestFullAccessToEvents()
+            calendarAccess = granted
             guard granted else { throw DraftError("Calendar access was denied. Enable Create Event in System Settings → Privacy & Security → Calendars, then try again.") }
             calendars = store.calendars(for: .event).filter(\.allowsContentModifications)
                 .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
